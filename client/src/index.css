@@ -472,12 +472,106 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.item-text {
+.item-label-group {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.item-text {
   min-width: 0;
   word-break: break-word;
   font-size: 0.98rem;
   line-height: 1.35;
+}
+
+/* Quantity Steppers & Badges */
+.qty-bump-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.qty-bump-pill:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  flex-shrink: 0;
+}
+
+.qty-step-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qty-step-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.qty-step-val {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #bae6fd;
+  padding: 0 5px;
+  min-width: 24px;
+  text-align: center;
+}
+
+.qty-plus-one-btn {
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  margin-right: 2px;
+}
+
+.qty-plus-one-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.qty-badge-store {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.25);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  flex-shrink: 0;
+}
+
+.item.completed .qty-stepper,
+.item.completed .qty-badge-store,
+.item.completed .qty-plus-one-btn {
+  opacity: 0.65;
 }
 
 .item.completed {

@@ -25,6 +25,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
+    quantity INTEGER DEFAULT 1,
     completed INTEGER DEFAULT 0,
     image_path TEXT,
     store_id INTEGER,
@@ -57,6 +58,7 @@ function addColumnIfNotExists(tableName, columnName, definition) {
 
 addColumnIfNotExists('items', 'image_path', 'TEXT');
 addColumnIfNotExists('items', 'store_id', 'INTEGER REFERENCES stores(id) ON DELETE SET NULL');
+addColumnIfNotExists('items', 'quantity', 'INTEGER DEFAULT 1');
 
 // Heal any historical orphaned store_ids created before foreign_keys = ON was enforced
 db.exec(`

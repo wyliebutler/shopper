@@ -199,6 +199,38 @@ function sanitizeStoreId(rawStoreId) {
     return exists ? parsed : null;
 }
 
+function sanitizeQuantity(rawQty, fallback = 1) {
+    if (rawQty === null || rawQty === undefined || rawQty === '') return fallback;
+    const parsed = parseInt(rawQty, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return 1;
+    return Math.min(999, parsed);
+}
+
+// Parse explicit multiplier syntax like "2x Milk", "3× Avocados", or "Milk x2" without touching "2% Milk" or "2x4"
+function parseTextAndQuantity(rawText, explicitQty) {
+    let clean = String(rawText || '').trim();
+    let parsedQty = null;
+
+    const leadingMatch = clean.match(/^(\d{1,3})\s*[x×]\s+(.+)$/i);
+    if (leadingMatch) {
+        parsedQty = parseInt(leadingMatch[1], 10);
+        clean = leadingMatch[2].trim();
+    } else {
+        const trailingMatch = clean.match(/^(.+?)\s+[x×]\s*(\d{1,3})$/i);
+        if (trailingMatch) {
+            clean = trailingMatch[1].trim();
+            parsedQty = parseInt(trailingMatch[2], 10);
+        }
+    }
+
+    const baseQty = sanitizeQuantity(explicitQty, 1);
+    const finalQty = parsedQty !== null
+        ? sanitizeQuantity(baseQty > 1 ? baseQty * parsedQty : parsedQty, 1)
+        : baseQty;
+
+    return { text: clean, quantity: finalQty };
+}
+
 // Health check
 app.get('/healthz', (req, res) => {
     res.json({ ok: true });
@@ -323,52 +355,82 @@ app.get('/api/items', authenticateToken, (req, res) => {
     }
 });
 
-// Add one or multiple items
+// Add one or multiple items (merges quantity if same uncompleted item already exists)
 app.post('/api/items', authenticateToken, (req, res) => {
     try {
-        const insertStmt = db.prepare('INSERT INTO items (text, store_id) VALUES (?, ?)');
+        const insertStmt = db.prepare('INSERT INTO items (text, quantity, store_id) VALUES (?, ?, ?)');
         const selectStmt = db.prepare('SELECT * FROM items WHERE id = ?');
+        const allItemsStmt = db.prepare('SELECT * FROM items');
         const historyLookupStmt = db.prepare('SELECT store_id FROM item_history WHERE normalized_text = ?');
 
-        // Batch mode: { items: [{ text, store_id, autoStore }] }
+        function upsertSingleEntry(entry, existingPool) {
+            const { text: cleanText, quantity } = parseTextAndQuantity(entry?.text, entry?.quantity);
+            if (!cleanText) return null;
+
+            let storeId = sanitizeStoreId(entry?.store_id);
+            if (storeId === null && entry?.autoStore) {
+                const remembered = historyLookupStmt.get(normalizeItemText(cleanText));
+                if (remembered?.store_id) storeId = sanitizeStoreId(remembered.store_id);
+            }
+
+            const norm = normalizeItemText(cleanText);
+            const activeMatch = existingPool.find(i => !i.completed && normalizeItemText(i.text) === norm);
+            if (activeMatch) {
+                const nextQty = sanitizeQuantity((activeMatch.quantity || 1) + quantity, 1);
+                const nextStore = storeId !== null ? storeId : activeMatch.store_id;
+                db.prepare('UPDATE items SET quantity = ?, store_id = ? WHERE id = ?')
+                    .run(nextQty, nextStore, activeMatch.id);
+                recordItemHistory(cleanText, nextStore);
+                const updated = selectStmt.get(activeMatch.id);
+                Object.assign(activeMatch, updated);
+                return { item: updated, event: 'item_updated' };
+            }
+
+            const completedMatch = existingPool.find(i => i.completed && normalizeItemText(i.text) === norm);
+            if (completedMatch) {
+                const nextStore = storeId !== null ? storeId : completedMatch.store_id;
+                db.prepare('UPDATE items SET completed = 0, quantity = ?, store_id = ? WHERE id = ?')
+                    .run(quantity, nextStore, completedMatch.id);
+                recordItemHistory(cleanText, nextStore);
+                const updated = selectStmt.get(completedMatch.id);
+                Object.assign(completedMatch, updated);
+                return { item: updated, event: 'item_updated' };
+            }
+
+            const info = insertStmt.run(cleanText, quantity, storeId);
+            recordItemHistory(cleanText, storeId);
+            const created = selectStmt.get(info.lastInsertRowid);
+            existingPool.push(created);
+            return { item: created, event: 'item_added' };
+        }
+
+        // Batch mode: { items: [{ text, quantity, store_id, autoStore }] }
         if (Array.isArray(req.body?.items)) {
-            const created = [];
+            const results = [];
             const tx = db.transaction((entries) => {
+                const pool = allItemsStmt.all();
                 for (const entry of entries) {
-                    const cleanText = String(entry?.text || '').trim();
-                    if (!cleanText) continue;
-                    let storeId = sanitizeStoreId(entry?.store_id);
-                    if (storeId === null && entry?.autoStore) {
-                        const remembered = historyLookupStmt.get(normalizeItemText(cleanText));
-                        if (remembered?.store_id) storeId = sanitizeStoreId(remembered.store_id);
-                    }
-                    const info = insertStmt.run(cleanText, storeId);
-                    recordItemHistory(cleanText, storeId);
-                    created.push(selectStmt.get(info.lastInsertRowid));
+                    const outcome = upsertSingleEntry(entry, pool);
+                    if (outcome) results.push(outcome);
                 }
             });
             tx(req.body.items);
-            for (const item of created) {
-                io.emit('item_added', item);
+            for (const r of results) {
+                io.emit(r.event, r.item);
             }
-            return res.json({ items: created });
+            return res.json({ items: results.map(r => r.item) });
         }
 
         // Single item mode
-        const cleanText = String(req.body?.text || '').trim();
-        if (!cleanText) return res.status(400).json({ error: 'Item text is required' });
-
-        let storeId = sanitizeStoreId(req.body?.store_id);
-        if (storeId === null && req.body?.autoStore) {
-            const remembered = historyLookupStmt.get(normalizeItemText(cleanText));
-            if (remembered?.store_id) storeId = sanitizeStoreId(remembered.store_id);
+        if (!String(req.body?.text || '').trim()) {
+            return res.status(400).json({ error: 'Item text is required' });
         }
 
-        const info = insertStmt.run(cleanText, storeId);
-        recordItemHistory(cleanText, storeId);
-        const newItem = selectStmt.get(info.lastInsertRowid);
-        io.emit('item_added', newItem);
-        res.json(newItem);
+        const pool = allItemsStmt.all();
+        const outcome = upsertSingleEntry(req.body, pool);
+        if (!outcome) return res.status(400).json({ error: 'Item text is required' });
+        io.emit(outcome.event, outcome.item);
+        res.json(outcome.item);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -381,7 +443,7 @@ app.post('/api/items/restore', authenticateToken, (req, res) => {
 
     try {
         const insertStmt = db.prepare(
-            'INSERT INTO items (text, completed, image_path, store_id) VALUES (?, ?, ?, ?)'
+            'INSERT INTO items (text, quantity, completed, image_path, store_id) VALUES (?, ?, ?, ?, ?)'
         );
         const selectStmt = db.prepare('SELECT * FROM items WHERE id = ?');
         const restored = [];
@@ -390,12 +452,13 @@ app.post('/api/items/restore', authenticateToken, (req, res) => {
             for (const entry of list) {
                 const cleanText = String(entry?.text || '').trim();
                 if (!cleanText) continue;
+                const quantity = sanitizeQuantity(entry?.quantity, 1);
                 const completed = entry?.completed ? 1 : 0;
                 const imagePath = typeof entry?.image_path === 'string' && entry.image_path.startsWith('/uploads/')
                     ? entry.image_path
                     : null;
                 const storeId = sanitizeStoreId(entry?.store_id);
-                const info = insertStmt.run(cleanText, completed, imagePath, storeId);
+                const info = insertStmt.run(cleanText, quantity, completed, imagePath, storeId);
                 restored.push(selectStmt.get(info.lastInsertRowid));
             }
         });
@@ -487,9 +550,9 @@ app.post('/api/upload', authenticateToken, (req, res) => {
     });
 });
 
-// Update item (completed status, text, or store_id)
+// Update item (completed status, text, quantity, or store_id)
 app.put('/api/items/:id', authenticateToken, (req, res) => {
-    const { completed, text, store_id } = req.body || {};
+    const { completed, text, store_id, quantity } = req.body || {};
     const id = parseInt(req.params.id, 10);
 
     try {
@@ -498,12 +561,20 @@ app.put('/api/items/:id', authenticateToken, (req, res) => {
 
         const updates = [];
         const params = [];
+        let parsedFromTextQty = null;
 
         if (text !== undefined) {
-            const cleanText = String(text).trim();
-            if (!cleanText) return res.status(400).json({ error: 'Item text cannot be empty' });
+            const parsed = parseTextAndQuantity(text, 1);
+            if (!parsed.text) return res.status(400).json({ error: 'Item text cannot be empty' });
             updates.push('text = ?');
-            params.push(cleanText);
+            params.push(parsed.text);
+            if (parsed.quantity > 1 && quantity === undefined) {
+                parsedFromTextQty = parsed.quantity;
+            }
+        }
+        if (quantity !== undefined || parsedFromTextQty !== null) {
+            updates.push('quantity = ?');
+            params.push(sanitizeQuantity(quantity !== undefined ? quantity : parsedFromTextQty, 1));
         }
         if (completed !== undefined) {
             updates.push('completed = ?');

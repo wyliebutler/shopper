@@ -22,6 +22,7 @@ function sortItems(list) {
 function App() {
     const [items, setItems] = useState([])
     const [inputValue, setInputValue] = useState('')
+    const [inputQuantity, setInputQuantity] = useState(1)
     const [selectedStore, setSelectedStore] = useState('')
     const [storeManuallyLocked, setStoreManuallyLocked] = useState(false)
     const [stores, setStores] = useState([])
@@ -32,6 +33,7 @@ function App() {
     const [uploading, setUploading] = useState(false)
     const [editingId, setEditingId] = useState(null)
     const [editText, setEditText] = useState('')
+    const [editQuantity, setEditQuantity] = useState(1)
     const [token, setToken] = useState(() => localStorage.getItem('shopper_token') || localStorage.getItem('todo_token'))
     const [isListening, setIsListening] = useState(false)
     const [showScanner, setShowScanner] = useState(false)
@@ -75,6 +77,7 @@ function App() {
                     return {
                         ...item,
                         ...(updatedData.text !== undefined ? { text: updatedData.text } : {}),
+                        ...(updatedData.quantity !== undefined ? { quantity: updatedData.quantity } : {}),
                         ...(updatedData.completed !== undefined ? { completed: updatedData.completed } : {}),
                         ...(updatedData.store_id !== undefined ? { store_id: updatedData.store_id } : {}),
                         ...(updatedData.image_path !== undefined ? { image_path: updatedData.image_path } : {})
@@ -313,32 +316,20 @@ function App() {
             .slice(0, 6)
     }, [suggestions, items, inputValue])
 
-    const createOrReactivateSingleItem = async (rawText, targetStoreId, allowAutoStore = false) => {
+    const upsertLocalItem = (savedItem) => {
+        if (!savedItem || !savedItem.id) return
+        setItems(prev => {
+            const exists = prev.some(i => i.id === savedItem.id)
+            if (exists) {
+                return sortItems(prev.map(i => (i.id === savedItem.id ? { ...i, ...savedItem } : i)))
+            }
+            return sortItems([savedItem, ...prev])
+        })
+    }
+
+    const createOrReactivateSingleItem = async (rawText, targetStoreId, allowAutoStore = false, qty = 1) => {
         const clean = String(rawText || '').trim()
         if (!clean) return false
-
-        // If an identical item is already sitting in Completed on the list, uncheck it instead of creating a duplicate
-        const norm = normalizeText(clean)
-        const completedDuplicate = items.find(i => i.completed && normalizeText(i.text) === norm)
-        if (completedDuplicate) {
-            const nextStore = targetStoreId !== undefined && targetStoreId !== ''
-                ? Number(targetStoreId)
-                : completedDuplicate.store_id
-            const res = await fetch(`/api/items/${completedDuplicate.id}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({ completed: false, store_id: nextStore ?? null })
-            })
-            if (res.ok) {
-                vibrate(40)
-                return true
-            }
-            handleApiError(res.status)
-            return false
-        }
 
         const res = await fetch('/api/items', {
             method: 'POST',
@@ -348,11 +339,14 @@ function App() {
             },
             body: JSON.stringify({
                 text: clean,
+                quantity: qty,
                 store_id: targetStoreId ? Number(targetStoreId) : null,
                 autoStore: allowAutoStore
             })
         })
         if (res.ok) {
+            const saved = await res.json().catch(() => null)
+            if (saved) upsertLocalItem(saved)
             vibrate(40)
             fetchSuggestions()
             return true
@@ -384,13 +378,19 @@ function App() {
                     body: JSON.stringify({
                         items: parts.map(text => ({
                             text,
+                            quantity: inputQuantity,
                             store_id: effectiveStoreId ? Number(effectiveStoreId) : null,
                             autoStore: useAutoStore
                         }))
                     })
                 })
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}))
+                    if (Array.isArray(data.items)) {
+                        data.items.forEach(upsertLocalItem)
+                    }
                     setInputValue('')
+                    setInputQuantity(1)
                     vibrate(50)
                     fetchSuggestions()
                     inputRef.current?.focus()
@@ -407,10 +407,12 @@ function App() {
             const success = await createOrReactivateSingleItem(
                 parts[0],
                 effectiveStoreId,
-                useAutoStore
+                useAutoStore,
+                inputQuantity
             )
             if (success) {
                 setInputValue('')
+                setInputQuantity(1)
                 // Notice: we intentionally keep selectedStore sticky if manually chosen!
                 inputRef.current?.focus()
             }
@@ -545,14 +547,39 @@ function App() {
         }
     }
 
+    const changeItemQuantity = async (id, nextQty) => {
+        const clamped = Math.max(1, Math.min(99, Number(nextQty) || 1))
+        setItems(prev => prev.map(i => (i.id === id ? { ...i, quantity: clamped } : i)))
+        vibrate(10)
+        try {
+            const res = await fetch(`/api/items/${id}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ quantity: clamped })
+            })
+            if (!res.ok) {
+                handleApiError(res.status)
+                fetchItems()
+            }
+        } catch (err) {
+            console.error('Error updating quantity:', err)
+            fetchItems()
+        }
+    }
+
     const startEdit = (item) => {
         setEditingId(item.id)
         setEditText(item.text)
+        setEditQuantity(Math.max(1, Number(item.quantity) || 1))
     }
 
     const cancelEdit = () => {
         setEditingId(null)
         setEditText('')
+        setEditQuantity(1)
     }
 
     const saveEdit = async (id) => {
@@ -564,11 +591,14 @@ function App() {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`
                 },
-                body: JSON.stringify({ text: editText.trim() })
+                body: JSON.stringify({ text: editText.trim(), quantity: editQuantity })
             })
             if (res.ok) {
+                const data = await res.json().catch(() => ({}))
+                if (data.item) upsertLocalItem(data.item)
                 setEditingId(null)
                 setEditText('')
+                setEditQuantity(1)
                 fetchSuggestions()
             } else {
                 handleApiError(res.status)
@@ -751,7 +781,7 @@ function App() {
             <header className="app-header">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
                     <h1 className="app-title">Shopper</h1>
-                    <span className="version-badge">v2.4</span>
+                    <span className="version-badge">v2.5</span>
                 </div>
                 <div className="header-actions">
                     <button
@@ -824,6 +854,8 @@ function App() {
                     inputRef={inputRef}
                     inputValue={inputValue}
                     setInputValue={setInputValue}
+                    quantity={inputQuantity}
+                    setQuantity={setInputQuantity}
                     stores={stores}
                     effectiveStoreId={effectiveStoreId}
                     isStoreAutoMatched={isStoreAutoMatched}
@@ -930,10 +962,13 @@ function App() {
                                                 isEditing={editingId === item.id}
                                                 editText={editText}
                                                 setEditText={setEditText}
+                                                editQuantity={editQuantity}
+                                                setEditQuantity={setEditQuantity}
                                                 stores={stores}
                                                 onSaveEdit={saveEdit}
                                                 onCancelEdit={cancelEdit}
                                                 onToggle={toggleComplete}
+                                                onChangeQuantity={changeItemQuantity}
                                                 onQuickChangeStore={quickChangeItemStore}
                                                 onDelete={deleteItem}
                                                 onStartEdit={startEdit}

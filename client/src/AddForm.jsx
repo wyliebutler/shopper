@@ -1,9 +1,11 @@
-import { Plus, Camera, Mic, ScanBarcode, Sparkles, X } from 'lucide-react'
+import { Plus, Minus, Camera, Mic, ScanBarcode, Sparkles, X } from 'lucide-react'
 
 export default function AddForm({
     inputRef,
     inputValue,
     setInputValue,
+    quantity,
+    setQuantity,
     stores,
     effectiveStoreId,
     isStoreAutoMatched,
@@ -22,6 +24,7 @@ export default function AddForm({
     aiEnabled
 }) {
     const activeStore = stores.find(s => s.id.toString() === effectiveStoreId)
+    const showQtyControl = Boolean(inputValue.trim()) || quantity > 1
 
     const handleSubmit = (e) => {
         e.preventDefault()
@@ -29,13 +32,13 @@ export default function AddForm({
     }
 
     const keepFocus = (e) => {
-        // Keep mobile virtual keyboard open when tapping quick chips or '+'
+        // Keep mobile virtual keyboard open when tapping quick chips, quantity, or '+'
         e.preventDefault()
     }
 
     const placeholder = activeStore
         ? `Add to ${activeStore.name}...`
-        : 'Add item (or paste a list)...'
+        : 'Add item (e.g. Milk or 2x Milk)...'
 
     return (
         <form onSubmit={handleSubmit} className="add-form">
@@ -59,12 +62,50 @@ export default function AddForm({
                         enterKeyHint="done"
                         autoComplete="off"
                     />
+
+                    {showQtyControl && (
+                        quantity === 1 ? (
+                            <button
+                                type="button"
+                                className="qty-bump-pill"
+                                onMouseDown={keepFocus}
+                                onClick={() => setQuantity(2)}
+                                title="Set quantity (tap to increase)"
+                            >
+                                1×
+                            </button>
+                        ) : (
+                            <div className="qty-stepper" onMouseDown={keepFocus}>
+                                <button
+                                    type="button"
+                                    className="qty-step-btn"
+                                    onClick={() => setQuantity(q => Math.max(1, q - 1))}
+                                    aria-label="Decrease quantity"
+                                >
+                                    <Minus size={12} />
+                                </button>
+                                <span className="qty-step-val">{quantity}×</span>
+                                <button
+                                    type="button"
+                                    className="qty-step-btn"
+                                    onClick={() => setQuantity(q => Math.min(99, q + 1))}
+                                    aria-label="Increase quantity"
+                                >
+                                    <Plus size={12} />
+                                </button>
+                            </div>
+                        )
+                    )}
+
                     {inputValue && (
                         <button
                             type="button"
                             className="inline-tool-btn"
                             onMouseDown={keepFocus}
-                            onClick={() => setInputValue('')}
+                            onClick={() => {
+                                setInputValue('')
+                                setQuantity(1)
+                            }}
                             title="Clear input"
                             aria-label="Clear input"
                         >

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, X, Pencil, Trash2, Store } from 'lucide-react'
+import { Check, X, Pencil, Trash2, Store, Plus, Minus } from 'lucide-react'
 
 export default function ItemCard({
     item,
@@ -7,10 +7,13 @@ export default function ItemCard({
     isEditing,
     editText,
     setEditText,
+    editQuantity,
+    setEditQuantity,
     stores,
     onSaveEdit,
     onCancelEdit,
     onToggle,
+    onChangeQuantity,
     onQuickChangeStore,
     onDelete,
     onStartEdit,
@@ -18,6 +21,7 @@ export default function ItemCard({
 }) {
     const [showStorePicker, setShowStorePicker] = useState(false)
     const itemStore = item.store_id ? stores.find(s => s.id === item.store_id) : null
+    const qty = Math.max(1, Number(item.quantity) || 1)
 
     const handleRowClick = () => {
         if (isEditing) return
@@ -84,6 +88,25 @@ export default function ItemCard({
                             autoFocus
                             className="item-edit-input"
                         />
+                        <div className="qty-stepper">
+                            <button
+                                type="button"
+                                className="qty-step-btn"
+                                onClick={() => setEditQuantity(q => Math.max(1, q - 1))}
+                                aria-label="Decrease quantity"
+                            >
+                                <Minus size={12} />
+                            </button>
+                            <span className="qty-step-val">{editQuantity}×</span>
+                            <button
+                                type="button"
+                                className="qty-step-btn"
+                                onClick={() => setEditQuantity(q => Math.min(99, q + 1))}
+                                aria-label="Increase quantity"
+                            >
+                                <Plus size={12} />
+                            </button>
+                        </div>
                         <button
                             type="button"
                             onClick={() => onSaveEdit(item.id)}
@@ -105,20 +128,59 @@ export default function ItemCard({
                     </div>
                 ) : (
                     <>
-                        <span
-                            className="item-text"
-                            onDoubleClick={(e) => {
-                                if (!isStoreMode) {
-                                    e.stopPropagation()
-                                    onStartEdit(item)
-                                }
-                            }}
-                        >
-                            {item.text}
-                        </span>
+                        <div className="item-label-group">
+                            <span
+                                className="item-text"
+                                onDoubleClick={(e) => {
+                                    if (!isStoreMode) {
+                                        e.stopPropagation()
+                                        onStartEdit(item)
+                                    }
+                                }}
+                            >
+                                {item.text}
+                            </span>
+
+                            {isStoreMode && qty > 1 && (
+                                <span className="qty-badge-store">×{qty}</span>
+                            )}
+                        </div>
 
                         {!isStoreMode && (
                             <div className="item-actions" onClick={(e) => e.stopPropagation()}>
+                                {qty > 1 ? (
+                                    <div className="qty-stepper row-stepper">
+                                        <button
+                                            type="button"
+                                            className="qty-step-btn"
+                                            onClick={() => onChangeQuantity(item.id, qty - 1)}
+                                            title="Decrease quantity"
+                                            aria-label="Decrease quantity"
+                                        >
+                                            <Minus size={12} />
+                                        </button>
+                                        <span className="qty-step-val">{qty}×</span>
+                                        <button
+                                            type="button"
+                                            className="qty-step-btn"
+                                            onClick={() => onChangeQuantity(item.id, qty + 1)}
+                                            title="Increase quantity"
+                                            aria-label="Increase quantity"
+                                        >
+                                            <Plus size={12} />
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => onChangeQuantity(item.id, 2)}
+                                        className="qty-plus-one-btn"
+                                        title="Add quantity (+1)"
+                                    >
+                                        +1
+                                    </button>
+                                )}
+
                                 {stores.length > 0 && (
                                     <button
                                         type="button"
