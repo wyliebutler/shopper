@@ -481,14 +481,14 @@ button:disabled {
 }
 
 .item.completed {
-  opacity: 0.58;
   background: rgba(15, 23, 42, 0.18);
 }
 
 .item.completed .item-text {
   text-decoration: line-through;
-  text-decoration-color: rgba(255, 255, 255, 0.65);
-  text-decoration-thickness: 1.5px;
+  text-decoration-color: #ff4444;
+  text-decoration-thickness: 2px;
+  opacity: 0.8;
 }
 
 .item-edit-row {
