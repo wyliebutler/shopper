@@ -50,20 +50,22 @@ export default function ItemCard({
             onClick={handleRowClick}
         >
             <div className="item-main-row">
-                <button
-                    type="button"
-                    className={`check-circle ${item.completed ? 'checked' : ''}`}
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        onToggle(item.id, item.completed)
-                    }}
-                    aria-label={item.completed ? 'Mark incomplete' : 'Mark complete'}
-                    style={!item.completed && itemStore ? { borderColor: `${itemStore.color}aa` } : undefined}
-                >
-                    {item.completed && <Check size={isStoreMode ? 16 : 13} strokeWidth={3} />}
-                </button>
+                {!isEditing && (
+                    <button
+                        type="button"
+                        className={`check-circle ${item.completed ? 'checked' : ''}`}
+                        onClick={(e) => {
+                            e.stopPropagation()
+                            onToggle(item.id, item.completed)
+                        }}
+                        aria-label={item.completed ? 'Mark incomplete' : 'Mark complete'}
+                        style={!item.completed && itemStore ? { borderColor: `${itemStore.color}aa` } : undefined}
+                    >
+                        {item.completed && <Check size={isStoreMode ? 16 : 13} strokeWidth={3} />}
+                    </button>
+                )}
 
-                {item.image_path && (
+                {item.image_path && !isEditing && (
                     <img
                         src={item.image_path}
                         alt={item.text}
@@ -77,7 +79,7 @@ export default function ItemCard({
 
                 {isEditing ? (
                     <div
-                        className="item-edit-row"
+                        className="item-edit-stack"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <input
@@ -88,43 +90,47 @@ export default function ItemCard({
                             autoFocus
                             className="item-edit-input"
                         />
-                        <div className="qty-stepper">
-                            <button
-                                type="button"
-                                className="qty-step-btn"
-                                onClick={() => setEditQuantity(q => Math.max(1, q - 1))}
-                                aria-label="Decrease quantity"
-                            >
-                                <Minus size={15} strokeWidth={2.5} />
-                            </button>
-                            <span className="qty-step-val">{editQuantity}×</span>
-                            <button
-                                type="button"
-                                className="qty-step-btn"
-                                onClick={() => setEditQuantity(q => Math.min(99, q + 1))}
-                                aria-label="Increase quantity"
-                            >
-                                <Plus size={15} strokeWidth={2.5} />
-                            </button>
+                        <div className="item-edit-toolbar">
+                            <div className="qty-stepper">
+                                <button
+                                    type="button"
+                                    className="qty-step-btn"
+                                    onClick={() => setEditQuantity(q => Math.max(1, q - 1))}
+                                    aria-label="Decrease quantity"
+                                >
+                                    <Minus size={15} strokeWidth={2.5} />
+                                </button>
+                                <span className="qty-step-val">{editQuantity}×</span>
+                                <button
+                                    type="button"
+                                    className="qty-step-btn"
+                                    onClick={() => setEditQuantity(q => Math.min(99, q + 1))}
+                                    aria-label="Increase quantity"
+                                >
+                                    <Plus size={15} strokeWidth={2.5} />
+                                </button>
+                            </div>
+                            <div className="item-edit-actions">
+                                <button
+                                    type="button"
+                                    onClick={onCancelEdit}
+                                    className="edit-action-btn cancel"
+                                    title="Cancel (Esc)"
+                                >
+                                    <X size={17} strokeWidth={2.5} />
+                                    <span>Cancel</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onSaveEdit(item.id)}
+                                    className="edit-action-btn save"
+                                    title="Save (Enter)"
+                                >
+                                    <Check size={17} strokeWidth={2.5} />
+                                    <span>Save</span>
+                                </button>
+                            </div>
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => onSaveEdit(item.id)}
-                            className="btn-icon"
-                            style={{ color: '#4ade80' }}
-                            title="Save (Enter)"
-                        >
-                            <Check size={19} />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onCancelEdit}
-                            className="btn-icon"
-                            style={{ color: '#f87171' }}
-                            title="Cancel (Esc)"
-                        >
-                            <X size={19} />
-                        </button>
                     </div>
                 ) : (
                     <>

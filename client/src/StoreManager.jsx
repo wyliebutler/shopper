@@ -131,7 +131,7 @@ export default function StoreManager({ show, onClose, stores, onAddStore, onUpda
                                                 if (e.key === 'Enter') saveEdit(store.id)
                                                 if (e.key === 'Escape') setEditingStoreId(null)
                                             }}
-                                            style={{ flex: 1, padding: '6px 10px', fontSize: '0.9rem' }}
+                                            style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.9rem' }}
                                             autoFocus
                                         />
                                         <button type="button" onClick={() => saveEdit(store.id)} className="btn-icon" style={{ color: '#4ade80' }}>
