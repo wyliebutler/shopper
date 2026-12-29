@@ -662,6 +662,17 @@ button:disabled {
   opacity: 0.8;
 }
 
+.glass-container.is-editing-item {
+  margin-bottom: 42vh;
+}
+
+.item.editing {
+  scroll-margin-top: 24px;
+  scroll-margin-bottom: 120px;
+  background: rgba(15, 23, 42, 0.34);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
 .item-edit-stack {
   flex: 1;
   width: 100%;

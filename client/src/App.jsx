@@ -631,11 +631,11 @@ function App() {
     if (!token) return <Login onLogin={handleLogin} />
 
     return (
-        <div className={`glass-container ${isStoreMode ? 'store-mode' : ''}`}>
+        <div className={`glass-container ${isStoreMode ? 'store-mode' : ''} ${editingId !== null ? 'is-editing-item' : ''}`}>
             <header className="app-header">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
                     <h1 className="app-title">Shopper</h1>
-                    <span className="version-badge">v2.6.1</span>
+                    <span className="version-badge">v2.6.2</span>
                 </div>
                 <div className="header-actions">
                     <button

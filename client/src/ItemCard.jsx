@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Check, X, Pencil, Trash2, Store, Plus, Minus } from 'lucide-react'
 
 export default function ItemCard({
@@ -20,8 +20,38 @@ export default function ItemCard({
     color
 }) {
     const [showStorePicker, setShowStorePicker] = useState(false)
+    const itemRef = useRef(null)
     const itemStore = item.store_id ? stores.find(s => s.id === item.store_id) : null
     const qty = Math.max(1, Number(item.quantity) || 1)
+
+    // Scroll the entire edit card (including Save/Cancel row) comfortably above the mobile keyboard
+    useEffect(() => {
+        if (!isEditing) return
+
+        const scrollCardAboveKeyboard = () => {
+            if (!itemRef.current) return
+            itemRef.current.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            })
+        }
+
+        const t1 = setTimeout(scrollCardAboveKeyboard, 80)
+        const t2 = setTimeout(scrollCardAboveKeyboard, 320)
+
+        const vv = window.visualViewport
+        if (vv) {
+            vv.addEventListener('resize', scrollCardAboveKeyboard)
+        }
+
+        return () => {
+            clearTimeout(t1)
+            clearTimeout(t2)
+            if (vv) {
+                vv.removeEventListener('resize', scrollCardAboveKeyboard)
+            }
+        }
+    }, [isEditing])
 
     const handleRowClick = () => {
         if (isEditing) return
@@ -45,7 +75,8 @@ export default function ItemCard({
 
     return (
         <li
-            className={`item ${item.completed ? 'completed' : ''}`}
+            ref={itemRef}
+            className={`item ${item.completed ? 'completed' : ''} ${isEditing ? 'editing' : ''}`}
             style={isStoreMode ? { borderLeftColor: color } : undefined}
             onClick={handleRowClick}
         >
@@ -91,7 +122,7 @@ export default function ItemCard({
                             className="item-edit-input"
                         />
                         <div className="item-edit-toolbar">
-                            <div className="qty-stepper">
+                            <div className="qty-stepper" onMouseDown={(e) => e.preventDefault()}>
                                 <button
                                     type="button"
                                     className="qty-step-btn"
