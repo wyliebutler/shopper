@@ -3,56 +3,179 @@ const cors = require('cors');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const crypto = require('crypto');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const http = require('http');
 require('dotenv').config();
 
-const db = require('./db');
+const { db, dbPath, normalizeItemText, recordItemHistory } = require('./db');
+const { hashPassword, verifyPassword } = require('./hash-password');
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+const io = new Server(server, { cors: { origin: true } });
 
 const PORT = process.env.PORT || 9001;
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
-// Support SHOPPER_PASSWORD (new) and APP_PASSWORD (legacy/local)
-const APP_PASSWORD = process.env.SHOPPER_PASSWORD || process.env.APP_PASSWORD || 'todo'; 
+const uploadDir = path.join(__dirname, 'uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
+
+// Resolve or persist a strong cryptographic JWT secret (never a static hardcoded string)
+function loadOrCreateJwtSecret() {
+    if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
+        return process.env.JWT_SECRET.trim();
+    }
+    const secretFile = path.join(path.dirname(dbPath), '.jwt_secret');
+    try {
+        if (fs.existsSync(secretFile)) {
+            const existing = fs.readFileSync(secretFile, 'utf8').trim();
+            if (existing.length >= 32) return existing;
+        }
+        const generated = crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+        return generated;
+    } catch (err) {
+        console.warn('Could not persist .jwt_secret file, using ephemeral secret:', err.message);
+        return crypto.randomBytes(32).toString('hex');
+    }
+}
+
+const JWT_SECRET = loadOrCreateJwtSecret();
+
+// Resolve password hash: prefer SHOPPER_PASSWORD_HASH (scrypt:<salt>:<hash>),
+// or hash SHOPPER_PASSWORD / APP_PASSWORD in memory at startup so verification never compares plaintext.
+function resolvePasswordHash() {
+    if (process.env.SHOPPER_PASSWORD_HASH && process.env.SHOPPER_PASSWORD_HASH.trim()) {
+        return process.env.SHOPPER_PASSWORD_HASH.trim();
+    }
+    const legacyPlain = process.env.SHOPPER_PASSWORD || process.env.APP_PASSWORD;
+    if (legacyPlain) {
+        return hashPassword(legacyPlain);
+    }
+    console.warn('WARNING: No SHOPPER_PASSWORD_HASH or SHOPPER_PASSWORD set. Using fallback dev password "todo".');
+    return hashPassword('todo');
+}
+
+const PASSWORD_HASH = resolvePasswordHash();
 
 // Initialize Gemini
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const genAI = process.env.GEMINI_API_KEY ? new GoogleGenerativeAI(process.env.GEMINI_API_KEY) : null;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 // Serve static files from the React app
 app.use(express.static(path.join(__dirname, '../client/dist')));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(uploadDir, { maxAge: '7d', dotfiles: 'deny' }));
 
-// Socket.io connection handling
-io.on('connection', (socket) => {
-    console.log('A user connected via WebSocket');
-    socket.on('disconnect', () => {
-        console.log('User disconnected from WebSocket');
+// Socket.IO JWT authentication
+io.use((socket, next) => {
+    const authToken =
+        socket.handshake.auth?.token ||
+        (socket.handshake.headers?.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!authToken) {
+        return next(new Error('Authentication required'));
+    }
+    jwt.verify(authToken, JWT_SECRET, (err, user) => {
+        if (err) return next(new Error('Invalid token'));
+        socket.user = user;
+        next();
     });
 });
 
-// Configure Multer for image uploads
+io.on('connection', (socket) => {
+    socket.on('disconnect', () => {});
+});
+
+// Configure Multer for safe image uploads
+const ALLOWED_IMAGE_MIMES = new Map([
+    ['image/jpeg', '.jpg'],
+    ['image/png', '.png'],
+    ['image/webp', '.webp'],
+    ['image/gif', '.gif'],
+    ['image/heic', '.heic'],
+    ['image/heif', '.heif']
+]);
+
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
-        const uploadDir = path.join(__dirname, 'uploads');
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
-        }
         cb(null, uploadDir);
     },
     filename: function (req, file, cb) {
-        cb(null, Date.now() + '-' + file.originalname);
+        const ext = ALLOWED_IMAGE_MIMES.get(file.mimetype) || '.jpg';
+        cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`);
     }
 });
-const upload = multer({ storage: storage });
+
+const upload = multer({
+    storage,
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        if (ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
+            cb(null, true);
+        } else {
+            cb(new Error('Only image uploads are allowed'));
+        }
+    }
+});
+
+// Periodic cleanup of unreferenced uploaded images (keeps files for 10 min so Undo works seamlessly)
+function cleanupOrphanedUploads() {
+    try {
+        const referenced = new Set(
+            db.prepare('SELECT image_path FROM items WHERE image_path IS NOT NULL')
+                .all()
+                .map(r => path.basename(r.image_path))
+        );
+        const cutoff = Date.now() - 10 * 60 * 1000;
+        for (const file of fs.readdirSync(uploadDir)) {
+            if (file.startsWith('.')) continue;
+            if (referenced.has(file)) continue;
+            const fullPath = path.join(uploadDir, file);
+            const stat = fs.statSync(fullPath);
+            if (stat.isFile() && stat.mtimeMs < cutoff) {
+                fs.unlinkSync(fullPath);
+            }
+        }
+    } catch (err) {
+        console.error('Upload cleanup error:', err.message);
+    }
+}
+setInterval(cleanupOrphanedUploads, 15 * 60 * 1000).unref();
+
+// Simple in-memory login rate limiter (max 10 failed attempts per 15 min per IP)
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 10;
+
+function checkLoginRateLimit(ip) {
+    const now = Date.now();
+    const entry = loginAttempts.get(ip);
+    if (!entry) return { allowed: true };
+    if (now - entry.firstAttempt > LOGIN_WINDOW_MS) {
+        loginAttempts.delete(ip);
+        return { allowed: true };
+    }
+    if (entry.count >= MAX_FAILED_ATTEMPTS) {
+        const retryAfterSec = Math.ceil((LOGIN_WINDOW_MS - (now - entry.firstAttempt)) / 1000);
+        return { allowed: false, retryAfterSec };
+    }
+    return { allowed: true };
+}
+
+function recordFailedLogin(ip) {
+    const now = Date.now();
+    const entry = loginAttempts.get(ip);
+    if (!entry || now - entry.firstAttempt > LOGIN_WINDOW_MS) {
+        loginAttempts.set(ip, { count: 1, firstAttempt: now });
+    } else {
+        entry.count += 1;
+    }
+}
 
 // Auth Middleware
 const authenticateToken = (req, res, next) => {
@@ -68,25 +191,78 @@ const authenticateToken = (req, res, next) => {
     });
 };
 
-// API Routes
+function sanitizeStoreId(rawStoreId) {
+    if (rawStoreId === null || rawStoreId === undefined || rawStoreId === '') return null;
+    const parsed = Number(rawStoreId);
+    if (!Number.isInteger(parsed) || parsed <= 0) return null;
+    const exists = db.prepare('SELECT id FROM stores WHERE id = ?').get(parsed);
+    return exists ? parsed : null;
+}
+
+// Health check
+app.get('/healthz', (req, res) => {
+    res.json({ ok: true });
+});
 
 // Login
 app.post('/api/login', (req, res) => {
-    const { password } = req.body;
-    if (password === APP_PASSWORD) {
-        // Token is now permanent (no expiresIn)
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    const limit = checkLoginRateLimit(clientIp);
+    if (!limit.allowed) {
+        return res.status(429).json({
+            error: `Too many failed attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} min.`
+        });
+    }
+
+    const { password } = req.body || {};
+    if (verifyPassword(password, PASSWORD_HASH)) {
+        loginAttempts.delete(clientIp);
         const token = jwt.sign({ user: 'family' }, JWT_SECRET);
         res.json({ token });
     } else {
+        recordFailedLogin(clientIp);
         res.status(401).json({ error: 'Invalid password' });
+    }
+});
+
+// Get app configuration
+app.get('/api/config', authenticateToken, (req, res) => {
+    res.json({
+        aiEnabled: Boolean(genAI)
+    });
+});
+
+// Get frequent item suggestions & remembered stores
+app.get('/api/suggestions', authenticateToken, (req, res) => {
+    try {
+        const rows = db.prepare(`
+            SELECT normalized_text, text, store_id, use_count
+            FROM item_history
+            ORDER BY use_count DESC, last_used_at DESC
+            LIMIT 60
+        `).all();
+        res.json(rows);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Delete a suggestion from item_history
+app.delete('/api/suggestions', authenticateToken, (req, res) => {
+    const norm = normalizeItemText(req.body?.text || req.query?.text);
+    if (!norm) return res.status(400).json({ error: 'Missing text' });
+    try {
+        db.prepare('DELETE FROM item_history WHERE normalized_text = ?').run(norm);
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
     }
 });
 
 // Get all stores
 app.get('/api/stores', authenticateToken, (req, res) => {
     try {
-        const stmt = db.prepare('SELECT * FROM stores ORDER BY name ASC');
-        const stores = stmt.all();
+        const stores = db.prepare('SELECT * FROM stores ORDER BY name ASC').all();
         res.json(stores);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -95,10 +271,11 @@ app.get('/api/stores', authenticateToken, (req, res) => {
 
 // Add a new store
 app.post('/api/stores', authenticateToken, (req, res) => {
-    const { name, color } = req.body;
+    const name = String(req.body?.name || '').trim();
+    const color = String(req.body?.color || '#38bdf8').trim();
+    if (!name) return res.status(400).json({ error: 'Store name is required' });
     try {
-        const stmt = db.prepare('INSERT INTO stores (name, color) VALUES (?, ?)');
-        const info = stmt.run(name, color || '#ffffff');
+        const info = db.prepare('INSERT INTO stores (name, color) VALUES (?, ?)').run(name, color);
         const newStore = db.prepare('SELECT * FROM stores WHERE id = ?').get(info.lastInsertRowid);
         io.emit('store_added', newStore);
         res.json(newStore);
@@ -109,13 +286,16 @@ app.post('/api/stores', authenticateToken, (req, res) => {
 
 // Update a store
 app.put('/api/stores/:id', authenticateToken, (req, res) => {
-    const { name, color } = req.body;
-    const { id } = req.params;
+    const name = String(req.body?.name || '').trim();
+    const color = String(req.body?.color || '#38bdf8').trim();
+    const id = parseInt(req.params.id, 10);
+    if (!name) return res.status(400).json({ error: 'Store name is required' });
     try {
-        const stmt = db.prepare('UPDATE stores SET name = ?, color = ? WHERE id = ?');
-        stmt.run(name, color, id);
-        io.emit('store_updated', { id: parseInt(id), name, color });
-        res.json({ success: true });
+        db.prepare('UPDATE stores SET name = ?, color = ? WHERE id = ?').run(name, color, id);
+        const updated = db.prepare('SELECT * FROM stores WHERE id = ?').get(id);
+        if (!updated) return res.status(404).json({ error: 'Store not found' });
+        io.emit('store_updated', updated);
+        res.json(updated);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -123,35 +303,70 @@ app.put('/api/stores/:id', authenticateToken, (req, res) => {
 
 // Delete a store
 app.delete('/api/stores/:id', authenticateToken, (req, res) => {
-    const { id } = req.params;
+    const id = parseInt(req.params.id, 10);
     try {
-        const stmt = db.prepare('DELETE FROM stores WHERE id = ?');
-        stmt.run(id);
-        io.emit('store_deleted', parseInt(id));
+        db.prepare('DELETE FROM stores WHERE id = ?').run(id);
+        io.emit('store_deleted', id);
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// Get all items
+// Get all items (uncompleted first, newest first)
 app.get('/api/items', authenticateToken, (req, res) => {
     try {
-        const stmt = db.prepare('SELECT * FROM items ORDER BY created_at DESC');
-        const items = stmt.all();
+        const items = db.prepare('SELECT * FROM items ORDER BY completed ASC, created_at DESC, id DESC').all();
         res.json(items);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// Add a new item
+// Add one or multiple items
 app.post('/api/items', authenticateToken, (req, res) => {
-    const { text, store_id } = req.body;
     try {
-        const stmt = db.prepare('INSERT INTO items (text, store_id) VALUES (?, ?)');
-        const info = stmt.run(text, store_id || null);
-        const newItem = db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid);
+        const insertStmt = db.prepare('INSERT INTO items (text, store_id) VALUES (?, ?)');
+        const selectStmt = db.prepare('SELECT * FROM items WHERE id = ?');
+        const historyLookupStmt = db.prepare('SELECT store_id FROM item_history WHERE normalized_text = ?');
+
+        // Batch mode: { items: [{ text, store_id, autoStore }] }
+        if (Array.isArray(req.body?.items)) {
+            const created = [];
+            const tx = db.transaction((entries) => {
+                for (const entry of entries) {
+                    const cleanText = String(entry?.text || '').trim();
+                    if (!cleanText) continue;
+                    let storeId = sanitizeStoreId(entry?.store_id);
+                    if (storeId === null && entry?.autoStore) {
+                        const remembered = historyLookupStmt.get(normalizeItemText(cleanText));
+                        if (remembered?.store_id) storeId = sanitizeStoreId(remembered.store_id);
+                    }
+                    const info = insertStmt.run(cleanText, storeId);
+                    recordItemHistory(cleanText, storeId);
+                    created.push(selectStmt.get(info.lastInsertRowid));
+                }
+            });
+            tx(req.body.items);
+            for (const item of created) {
+                io.emit('item_added', item);
+            }
+            return res.json({ items: created });
+        }
+
+        // Single item mode
+        const cleanText = String(req.body?.text || '').trim();
+        if (!cleanText) return res.status(400).json({ error: 'Item text is required' });
+
+        let storeId = sanitizeStoreId(req.body?.store_id);
+        if (storeId === null && req.body?.autoStore) {
+            const remembered = historyLookupStmt.get(normalizeItemText(cleanText));
+            if (remembered?.store_id) storeId = sanitizeStoreId(remembered.store_id);
+        }
+
+        const info = insertStmt.run(cleanText, storeId);
+        recordItemHistory(cleanText, storeId);
+        const newItem = selectStmt.get(info.lastInsertRowid);
         io.emit('item_added', newItem);
         res.json(newItem);
     } catch (error) {
@@ -159,79 +374,136 @@ app.post('/api/items', authenticateToken, (req, res) => {
     }
 });
 
-// Get app configuration (e.g., if AI is enabled)
-app.get('/api/config', authenticateToken, (req, res) => {
-    res.json({
-        aiEnabled: !!process.env.GEMINI_API_KEY
+// Restore deleted items (Undo support)
+app.post('/api/items/restore', authenticateToken, (req, res) => {
+    const entries = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (entries.length === 0) return res.json({ success: true, items: [] });
+
+    try {
+        const insertStmt = db.prepare(
+            'INSERT INTO items (text, completed, image_path, store_id) VALUES (?, ?, ?, ?)'
+        );
+        const selectStmt = db.prepare('SELECT * FROM items WHERE id = ?');
+        const restored = [];
+
+        const tx = db.transaction((list) => {
+            for (const entry of list) {
+                const cleanText = String(entry?.text || '').trim();
+                if (!cleanText) continue;
+                const completed = entry?.completed ? 1 : 0;
+                const imagePath = typeof entry?.image_path === 'string' && entry.image_path.startsWith('/uploads/')
+                    ? entry.image_path
+                    : null;
+                const storeId = sanitizeStoreId(entry?.store_id);
+                const info = insertStmt.run(cleanText, completed, imagePath, storeId);
+                restored.push(selectStmt.get(info.lastInsertRowid));
+            }
+        });
+        tx(entries);
+
+        for (const item of restored) {
+            io.emit('item_added', item);
+        }
+        res.json({ success: true, items: restored });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+async function identifyImageWithGemini(filePath, mimeType) {
+    const imageBase64 = fs.readFileSync(filePath).toString('base64');
+    const prompt = "Identify the grocery or household item in this photo. Return ONLY the concise item name (1 to 4 words, e.g. 'Milk', 'Avocados', 'Dish Soap'), nothing else.";
+    const modelsToTry = [GEMINI_MODEL, 'gemini-2.0-flash'].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+
+    let lastError = null;
+    for (const modelName of modelsToTry) {
+        try {
+            const model = genAI.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent([
+                prompt,
+                { inlineData: { data: imageBase64, mimeType } }
+            ]);
+            const text = result.response?.text()?.trim();
+            if (text) return text.replace(/^["']|["']$/g, '');
+        } catch (err) {
+            lastError = err;
+            console.warn(`Gemini model ${modelName} failed:`, err.message);
+        }
+    }
+    throw lastError || new Error('Gemini identification failed');
+}
+
+// Upload image and identify item
+app.post('/api/upload', authenticateToken, (req, res) => {
+    upload.single('image')(req, res, async (uploadErr) => {
+        if (uploadErr) {
+            return res.status(400).json({ error: uploadErr.message });
+        }
+        if (!req.file) {
+            return res.status(400).json({ error: 'No image uploaded' });
+        }
+
+        const imagePath = `/uploads/${req.file.filename}`;
+        const explicitStoreId = sanitizeStoreId(req.body?.store_id);
+        const placeholderText = genAI ? 'Identifying...' : 'Photo Item';
+
+        try {
+            const info = db.prepare('INSERT INTO items (text, image_path, store_id) VALUES (?, ?, ?)')
+                .run(placeholderText, imagePath, explicitStoreId);
+            const newItem = db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid);
+
+            res.json(newItem);
+            io.emit('item_added', newItem);
+
+            if (genAI) {
+                (async () => {
+                    try {
+                        const identifiedText = await identifyImageWithGemini(req.file.path, req.file.mimetype);
+                        let finalStoreId = explicitStoreId;
+                        if (finalStoreId === null) {
+                            const remembered = db.prepare('SELECT store_id FROM item_history WHERE normalized_text = ?')
+                                .get(normalizeItemText(identifiedText));
+                            if (remembered?.store_id) {
+                                finalStoreId = sanitizeStoreId(remembered.store_id);
+                            }
+                        }
+                        db.prepare('UPDATE items SET text = ?, store_id = ? WHERE id = ?')
+                            .run(identifiedText, finalStoreId, newItem.id);
+                        recordItemHistory(identifiedText, finalStoreId);
+                        const updatedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(newItem.id);
+                        io.emit('item_updated', updatedItem);
+                    } catch (error) {
+                        console.error('Background Gemini API Error:', error.message);
+                        const fallbackText = 'Photo Item (tap to name)';
+                        db.prepare('UPDATE items SET text = ? WHERE id = ?').run(fallbackText, newItem.id);
+                        const updatedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(newItem.id);
+                        io.emit('item_updated', updatedItem);
+                    }
+                })();
+            }
+        } catch (error) {
+            res.status(500).json({ error: error.message });
+        }
     });
 });
 
-// Upload image and identify item
-app.post('/api/upload', authenticateToken, upload.single('image'), async (req, res) => {
-    if (!req.file) {
-        return res.status(400).json({ error: 'No image uploaded' });
-    }
-
-    const imagePath = `/uploads/${req.file.filename}`;
-    const placeholderText = 'Identifying...';
-
-    try {
-        const stmt = db.prepare('INSERT INTO items (text, image_path) VALUES (?, ?)');
-        const info = stmt.run(placeholderText, imagePath);
-        const newItem = db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid);
-        
-        // Return immediately
-        res.json(newItem);
-        io.emit('item_added', newItem);
-
-        // Process AI in background
-        if (process.env.GEMINI_API_KEY) {
-            (async () => {
-                try {
-                    const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
-                    const imageData = fs.readFileSync(req.file.path);
-                    const imageBase64 = imageData.toString('base64');
-                    const prompt = "Identify the main object in this image. Return ONLY the name of the object, nothing else. Keep it short (e.g., 'Apple', 'Milk Carton').";
-
-                    const result = await model.generateContent([
-                        prompt,
-                        { inlineData: { data: imageBase64, mimeType: req.file.mimetype } }
-                    ]);
-                    const response = await result.response;
-                    const identifiedText = response.text()?.trim() || 'New Item';
-
-                    // Update DB with results
-                    db.prepare('UPDATE items SET text = ? WHERE id = ?').run(identifiedText, newItem.id);
-                    
-                    // Notify clients
-                    io.emit('item_updated', { id: newItem.id, text: identifiedText });
-                } catch (error) {
-                    console.error("Background Gemini API Error:", error);
-                    fs.writeFileSync(path.join(__dirname, 'gemini_error.txt'), error.stack || error.message || String(error));
-                    // Update to a generic fallback if AI fails
-                    const fallbackText = 'Err: ' + (error.message || 'Unknown').substring(0, 30);
-                    db.prepare('UPDATE items SET text = ? WHERE id = ?').run(fallbackText, newItem.id);
-                    io.emit('item_updated', { id: newItem.id, text: fallbackText });
-                }
-            })();
-        }
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-// Update item (completed status or text or store_id)
+// Update item (completed status, text, or store_id)
 app.put('/api/items/:id', authenticateToken, (req, res) => {
-    const { completed, text, store_id } = req.body;
-    const { id } = req.params;
-    
+    const { completed, text, store_id } = req.body || {};
+    const id = parseInt(req.params.id, 10);
+
     try {
+        const existing = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+        if (!existing) return res.status(404).json({ error: 'Item not found' });
+
         const updates = [];
         const params = [];
-        
+
         if (text !== undefined) {
+            const cleanText = String(text).trim();
+            if (!cleanText) return res.status(400).json({ error: 'Item text cannot be empty' });
             updates.push('text = ?');
-            params.push(text);
+            params.push(cleanText);
         }
         if (completed !== undefined) {
             updates.push('completed = ?');
@@ -239,20 +511,23 @@ app.put('/api/items/:id', authenticateToken, (req, res) => {
         }
         if (store_id !== undefined) {
             updates.push('store_id = ?');
-            params.push(store_id);
+            params.push(sanitizeStoreId(store_id));
         }
-        
+
         if (updates.length > 0) {
             params.push(id);
-            const sql = `UPDATE items SET ${updates.join(', ')} WHERE id = ?`;
-            db.prepare(sql).run(...params);
-            
-            // Re-fetch to get complete updated state for websocket
+            db.prepare(`UPDATE items SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+
             const updatedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+            if (text !== undefined || store_id !== undefined) {
+                recordItemHistory(updatedItem.text, updatedItem.store_id, {
+                    overwriteStore: store_id !== undefined
+                });
+            }
             io.emit('item_updated', updatedItem);
             res.json({ success: true, item: updatedItem });
         } else {
-            res.json({ success: true, message: 'No changes provided' });
+            res.json({ success: true, item: existing });
         }
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -262,39 +537,34 @@ app.put('/api/items/:id', authenticateToken, (req, res) => {
 // Delete all completed items
 app.delete('/api/items/completed', authenticateToken, (req, res) => {
     try {
-        const stmt = db.prepare('DELETE FROM items WHERE completed = 1');
-        const info = stmt.run();
+        const deletedItems = db.prepare('SELECT * FROM items WHERE completed = 1').all();
+        const info = db.prepare('DELETE FROM items WHERE completed = 1').run();
         io.emit('items_cleared');
-        res.json({ success: true, changes: info.changes });
+        res.json({ success: true, changes: info.changes, deletedItems });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// Delete item
+// Delete single item
 app.delete('/api/items/:id', authenticateToken, (req, res) => {
-    const { id } = req.params;
+    const id = parseInt(req.params.id, 10);
     try {
-        const stmt = db.prepare('DELETE FROM items WHERE id = ?');
-        stmt.run(id);
-        io.emit('item_deleted', parseInt(id));
-        res.json({ success: true });
+        const deletedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+        db.prepare('DELETE FROM items WHERE id = ?').run(id);
+        io.emit('item_deleted', id);
+        res.json({ success: true, deletedItem });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// Catch-all handler for any request that doesn't match one above
+// Catch-all handler for SPA routing
 app.get('*', (req, res) => {
     res.sendFile(path.join(__dirname, '../client/dist/index.html'));
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on port ${PORT}`);
-    try {
-        const genAIVersion = require('@google/generative-ai/package.json').version;
-        console.log(`Google Generative AI SDK Version: ${genAIVersion}`);
-    } catch (e) {
-        console.log('Could not determine Google Generative AI SDK version');
-    }
+    console.log(`Shopper server running on port ${PORT}`);
+    cleanupOrphanedUploads();
 });

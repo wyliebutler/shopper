@@ -1,68 +1,195 @@
-import { useState } from 'react'
-import { Plus, Trash2, X } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Plus, Trash2, X, Pencil, Check } from 'lucide-react'
 
-export default function StoreManager({ show, onClose, stores, onAddStore, onDeleteStore }) {
+const PRESET_COLORS = [
+    '#38bdf8', // Sky
+    '#4ade80', // Emerald
+    '#fbbf24', // Amber
+    '#f472b6', // Pink
+    '#a78bfa', // Violet
+    '#fb923c', // Orange
+    '#2dd4bf', // Teal
+    '#f87171'  // Coral
+]
+
+function pickNextColor(stores) {
+    const used = new Set((stores || []).map(s => (s.color || '').toLowerCase()))
+    return PRESET_COLORS.find(c => !used.has(c.toLowerCase())) || PRESET_COLORS[stores.length % PRESET_COLORS.length]
+}
+
+export default function StoreManager({ show, onClose, stores, onAddStore, onUpdateStore, onDeleteStore }) {
     const [newStoreName, setNewStoreName] = useState('')
-    const [newStoreColor, setNewStoreColor] = useState('#ffffff')
+    const [newStoreColor, setNewStoreColor] = useState('#38bdf8')
+    const [editingStoreId, setEditingStoreId] = useState(null)
+    const [editName, setEditName] = useState('')
+    const [editColor, setEditColor] = useState('#38bdf8')
+
+    useEffect(() => {
+        if (show) {
+            setNewStoreColor(pickNextColor(stores))
+        }
+    }, [show, stores.length])
+
+    useEffect(() => {
+        if (!show) return
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') onClose()
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [show, onClose])
 
     if (!show) return null
 
     const handleSubmit = async (e) => {
         e.preventDefault()
         if (!newStoreName.trim()) return
-        
-        const success = await onAddStore(newStoreName, newStoreColor)
+
+        const success = await onAddStore(newStoreName.trim(), newStoreColor)
         if (success) {
             setNewStoreName('')
-            setNewStoreColor('#ffffff')
+        }
+    }
+
+    const startEdit = (store) => {
+        setEditingStoreId(store.id)
+        setEditName(store.name)
+        setEditColor(store.color || '#38bdf8')
+    }
+
+    const saveEdit = async (id) => {
+        if (!editName.trim()) return
+        const ok = await onUpdateStore(id, editName.trim(), editColor)
+        if (ok) {
+            setEditingStoreId(null)
         }
     }
 
     return (
-        <div style={{
-            position: 'absolute', top: '10px', left: '10px', right: '10px', zIndex: 50,
-            background: 'rgba(30,41,59,0.95)', padding: '15px', borderRadius: '12px',
-            border: '1px solid rgba(255,255,255,0.2)', backdropFilter: 'blur(10px)',
-            boxShadow: '0 10px 25px rgba(0,0,0,0.5)'
-        }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px' }}>
-                <h3 style={{ margin: 0, color: 'white' }}>Manage Stores</h3>
-                <button onClick={onClose} className="btn-icon"><X size={20} /></button>
-            </div>
-            <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '8px', marginBottom: '15px', alignItems: 'center' }}>
-                <input 
-                    type="text" 
-                    value={newStoreName} 
-                    onChange={e => setNewStoreName(e.target.value)} 
-                    placeholder="Store name" 
-                    style={{ flex: 1, minWidth: '0' }} 
-                />
-                <div style={{ position: 'relative', width: '42px', height: '42px', flexShrink: 0 }}>
-                    <input 
-                        type="color" 
-                        value={newStoreColor} 
-                        onChange={e => setNewStoreColor(e.target.value)} 
-                        style={{ 
-                            position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', 
-                            padding: '0', border: '2px solid rgba(255,255,255,0.2)', borderRadius: '10px', 
-                            cursor: 'pointer', background: 'transparent', appearance: 'none', overflow: 'hidden'
-                        }} 
-                        title="Pick Store Color" 
-                    />
+        <div className="modal-backdrop" onClick={onClose}>
+            <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <h3 style={{ margin: 0, color: 'white' }}>Manage Stores</h3>
+                    <button type="button" onClick={onClose} className="btn-icon" aria-label="Close">
+                        <X size={20} />
+                    </button>
                 </div>
-                <button type="submit" className="btn-primary" style={{ padding: '0 12px', height: '42px', flexShrink: 0 }}>
-                    <Plus size={20} />
-                </button>
-            </form>
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: '200px', overflowY: 'auto' }}>
-                {stores.map(store => (
-                    <li key={store.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                        <span style={{ color: store.color, fontWeight: 'bold' }}>{store.name}</span>
-                        <button onClick={() => onDeleteStore(store.id)} className="btn-icon btn-delete" style={{ padding: '4px' }}><Trash2 size={16} /></button>
-                    </li>
-                ))}
-                {stores.length === 0 && <li style={{ opacity: 0.5, textAlign: 'center', fontSize: '0.9em' }}>No stores added.</li>}
-            </ul>
+
+                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <input
+                            type="text"
+                            value={newStoreName}
+                            onChange={e => setNewStoreName(e.target.value)}
+                            placeholder="Add store (e.g. Costco, Sobeys)..."
+                            style={{ flex: 1, minWidth: 0, padding: '10px 12px' }}
+                            autoFocus
+                        />
+                        <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={!newStoreName.trim()}
+                            style={{ padding: '0 14px', height: '40px', flexShrink: 0 }}
+                        >
+                            <Plus size={18} />
+                        </button>
+                    </div>
+
+                    <div className="color-swatch-row">
+                        {PRESET_COLORS.map(color => (
+                            <button
+                                key={color}
+                                type="button"
+                                className={`color-swatch ${newStoreColor.toLowerCase() === color.toLowerCase() ? 'active' : ''}`}
+                                style={{ background: color }}
+                                onClick={() => setNewStoreColor(color)}
+                                title={color}
+                            />
+                        ))}
+                        <label className="color-custom-label" title="Custom color">
+                            <input
+                                type="color"
+                                value={newStoreColor}
+                                onChange={e => setNewStoreColor(e.target.value)}
+                            />
+                            <span>•••</span>
+                        </label>
+                    </div>
+                </form>
+
+                <ul className="store-manager-list">
+                    {stores.map(store => (
+                        <li key={store.id} className="store-manager-item">
+                            {editingStoreId === store.id ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                        <input
+                                            type="text"
+                                            value={editName}
+                                            onChange={e => setEditName(e.target.value)}
+                                            onKeyDown={e => {
+                                                if (e.key === 'Enter') saveEdit(store.id)
+                                                if (e.key === 'Escape') setEditingStoreId(null)
+                                            }}
+                                            style={{ flex: 1, padding: '6px 10px', fontSize: '0.9rem' }}
+                                            autoFocus
+                                        />
+                                        <button type="button" onClick={() => saveEdit(store.id)} className="btn-icon" style={{ color: '#4ade80' }}>
+                                            <Check size={17} />
+                                        </button>
+                                        <button type="button" onClick={() => setEditingStoreId(null)} className="btn-icon" style={{ color: '#f87171' }}>
+                                            <X size={17} />
+                                        </button>
+                                    </div>
+                                    <div className="color-swatch-row">
+                                        {PRESET_COLORS.map(color => (
+                                            <button
+                                                key={color}
+                                                type="button"
+                                                className={`color-swatch small ${editColor.toLowerCase() === color.toLowerCase() ? 'active' : ''}`}
+                                                style={{ background: color }}
+                                                onClick={() => setEditColor(color)}
+                                            />
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <span className="chip-dot" style={{ background: store.color, width: '10px', height: '10px' }} />
+                                        <span style={{ color: store.color, fontWeight: 600 }}>{store.name}</span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '4px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => startEdit(store)}
+                                            className="btn-icon"
+                                            style={{ padding: '5px' }}
+                                            title="Edit store"
+                                        >
+                                            <Pencil size={15} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => onDeleteStore(store.id)}
+                                            className="btn-icon btn-delete"
+                                            style={{ padding: '5px' }}
+                                            title="Delete store"
+                                        >
+                                            <Trash2 size={15} />
+                                        </button>
+                                    </div>
+                                </>
+                            )}
+                        </li>
+                    ))}
+                    {stores.length === 0 && (
+                        <li style={{ opacity: 0.55, textAlign: 'center', fontSize: '0.9rem', padding: '12px 0' }}>
+                            No stores yet. Add your regular shops above!
+                        </li>
+                    )}
+                </ul>
+            </div>
         </div>
     )
 }

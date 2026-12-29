@@ -1,6 +1,16 @@
 node_modules
 client/node_modules
+client/dist
 server/node_modules
+server/data
+server/uploads
+server/*.db
+server/*.db-*
 .git
+.github
 .env
+.env.*
+assets
+shopper.pub
 .DS_Store
+Thumbs.db

@@ -2,17 +2,16 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
-// https://vitejs.dev/config/
 export default defineConfig({
     plugins: [
         react(),
         VitePWA({
             registerType: 'autoUpdate',
-            includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+            includeAssets: ['pwa-192x192.svg', 'pwa-512x512.svg'],
             manifest: {
                 name: 'Shopper',
                 short_name: 'Shopper',
-                description: 'A modern, premium shopping list application.',
+                description: 'Fast, minimal-click family shopping list.',
                 theme_color: '#182848',
                 background_color: '#182848',
                 display: 'standalone',
@@ -36,6 +35,14 @@ export default defineConfig({
             '/api': {
                 target: 'http://localhost:9001',
                 changeOrigin: true
+            },
+            '/uploads': {
+                target: 'http://localhost:9001',
+                changeOrigin: true
+            },
+            '/socket.io': {
+                target: 'http://localhost:9001',
+                ws: true
             }
         }
     }

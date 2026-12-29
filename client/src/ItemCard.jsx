@@ -1,4 +1,5 @@
-import { Check, X, Pencil, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { Check, X, Pencil, Trash2, Store } from 'lucide-react'
 
 export default function ItemCard({
     item,
@@ -6,97 +7,186 @@ export default function ItemCard({
     isEditing,
     editText,
     setEditText,
-    editStore,
-    setEditStore,
     stores,
     onSaveEdit,
     onCancelEdit,
     onToggle,
+    onQuickChangeStore,
     onDelete,
     onStartEdit,
-    color,
+    color
 }) {
-    return (
-        <li className={`item ${item.completed ? 'completed' : ''}`} style={{ borderLeftColor: color }}>
-            {item.image_path && (
-                <img
-                    src={item.image_path}
-                    alt="Item"
-                    style={{
-                        width: isStoreMode ? '70px' : '50px',
-                        height: isStoreMode ? '70px' : '50px',
-                        borderRadius: '8px',
-                        objectFit: 'cover',
-                        marginRight: '12px',
-                        border: '1px solid rgba(255,255,255,0.3)'
-                    }}
-                />
-            )}
+    const [showStorePicker, setShowStorePicker] = useState(false)
+    const itemStore = item.store_id ? stores.find(s => s.id === item.store_id) : null
 
-            {isEditing ? (
-                <div style={{ flex: 1, display: 'flex', gap: '8px', marginRight: '8px', flexWrap: 'wrap' }}>
-                    <input
-                        type="text"
-                        value={editText}
-                        onChange={(e) => setEditText(e.target.value)}
-                        autoFocus
-                        style={{ padding: '8px', fontSize: '0.9rem', flex: 1, minWidth: '120px' }}
-                    />
-                    <select 
-                        value={editStore} 
-                        onChange={e => setEditStore(e.target.value)}
+    const handleRowClick = () => {
+        if (isEditing) return
+        onToggle(item.id, item.completed)
+    }
+
+    const handleEditKeyDown = (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault()
+            onSaveEdit(item.id)
+        } else if (e.key === 'Escape') {
+            e.preventDefault()
+            onCancelEdit()
+        }
+    }
+
+    const handlePickStore = (newStoreId) => {
+        setShowStorePicker(false)
+        onQuickChangeStore(item.id, newStoreId)
+    }
+
+    return (
+        <li
+            className={`item ${item.completed ? 'completed' : ''}`}
+            style={isStoreMode ? { borderLeftColor: color } : undefined}
+            onClick={handleRowClick}
+        >
+            <div className="item-main-row">
+                <button
+                    type="button"
+                    className={`check-circle ${item.completed ? 'checked' : ''}`}
+                    onClick={(e) => {
+                        e.stopPropagation()
+                        onToggle(item.id, item.completed)
+                    }}
+                    aria-label={item.completed ? 'Mark incomplete' : 'Mark complete'}
+                    style={!item.completed && itemStore ? { borderColor: `${itemStore.color}aa` } : undefined}
+                >
+                    {item.completed && <Check size={isStoreMode ? 16 : 13} strokeWidth={3} />}
+                </button>
+
+                {item.image_path && (
+                    <img
+                        src={item.image_path}
+                        alt={item.text}
+                        className="item-thumb"
                         style={{
-                            padding: '8px', borderRadius: '8px', background: 'rgba(255, 255, 255, 0.1)',
-                            border: '1px solid rgba(255, 255, 255, 0.2)', color: 'white',
-                            outline: 'none', cursor: 'pointer', appearance: 'none'
+                            width: isStoreMode ? '64px' : '44px',
+                            height: isStoreMode ? '64px' : '44px'
                         }}
+                    />
+                )}
+
+                {isEditing ? (
+                    <div
+                        className="item-edit-row"
+                        onClick={(e) => e.stopPropagation()}
                     >
-                        <option value="" style={{ color: 'black' }}>No Store</option>
-                        {stores.map(s => <option key={s.id} value={s.id} style={{ color: 'black' }}>{s.name}</option>)}
-                    </select>
-                    <button onClick={() => onSaveEdit(item.id)} className="btn-icon" style={{ color: '#4ade80' }}>
-                        <Check size={18} />
-                    </button>
-                    <button onClick={onCancelEdit} className="btn-icon" style={{ color: '#f87171' }}>
-                        <X size={18} />
-                    </button>
-                </div>
-            ) : (
-                <>
-                    <span 
-                        onClick={() => onToggle(item.id, item.completed)} 
-                        style={{ 
-                            cursor: 'pointer', flex: 1, 
-                            color: item.store_id ? stores.find(s => s.id === item.store_id)?.color || 'inherit' : 'inherit',
-                            fontWeight: item.store_id ? '600' : 'normal'
-                        }}
-                    >
-                        {item.text}
-                    </span>
-                    <div className="item-actions">
+                        <input
+                            type="text"
+                            value={editText}
+                            onChange={(e) => setEditText(e.target.value)}
+                            onKeyDown={handleEditKeyDown}
+                            autoFocus
+                            className="item-edit-input"
+                        />
                         <button
-                            onClick={() => onStartEdit(item)}
+                            type="button"
+                            onClick={() => onSaveEdit(item.id)}
                             className="btn-icon"
-                            title="Edit"
+                            style={{ color: '#4ade80' }}
+                            title="Save (Enter)"
                         >
-                            <Pencil size={isStoreMode ? 22 : 18} />
+                            <Check size={18} />
                         </button>
                         <button
-                            onClick={() => onToggle(item.id, item.completed)}
+                            type="button"
+                            onClick={onCancelEdit}
                             className="btn-icon"
-                            title={item.completed ? "Mark incomplete" : "Mark complete"}
+                            style={{ color: '#f87171' }}
+                            title="Cancel (Esc)"
                         >
-                            {item.completed ? <X size={isStoreMode ? 22 : 18} /> : <Check size={isStoreMode ? 22 : 18} />}
-                        </button>
-                        <button
-                            onClick={() => onDelete(item.id)}
-                            className="btn-icon btn-delete"
-                            title="Delete"
-                        >
-                            <Trash2 size={isStoreMode ? 22 : 18} />
+                            <X size={18} />
                         </button>
                     </div>
-                </>
+                ) : (
+                    <>
+                        <span
+                            className="item-text"
+                            onDoubleClick={(e) => {
+                                if (!isStoreMode) {
+                                    e.stopPropagation()
+                                    onStartEdit(item)
+                                }
+                            }}
+                        >
+                            {item.text}
+                        </span>
+
+                        {!isStoreMode && (
+                            <div className="item-actions" onClick={(e) => e.stopPropagation()}>
+                                {stores.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowStorePicker(prev => !prev)}
+                                        className={`btn-icon ${showStorePicker ? 'active-tool' : ''}`}
+                                        title={itemStore ? `Store: ${itemStore.name} (tap to move)` : 'Assign store'}
+                                        style={itemStore ? { color: itemStore.color } : undefined}
+                                    >
+                                        <Store size={16} />
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setShowStorePicker(false)
+                                        onStartEdit(item)
+                                    }}
+                                    className="btn-icon"
+                                    title="Rename item"
+                                >
+                                    <Pencil size={16} />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onDelete(item.id)}
+                                    className="btn-icon btn-delete"
+                                    title="Delete item"
+                                >
+                                    <Trash2 size={16} />
+                                </button>
+                            </div>
+                        )}
+                    </>
+                )}
+            </div>
+
+            {/* 1-Tap Inline Store Reassign Bar */}
+            {!isStoreMode && !isEditing && showStorePicker && stores.length > 0 && (
+                <div
+                    className="inline-store-picker hide-scrollbar"
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <button
+                        type="button"
+                        onClick={() => handlePickStore(null)}
+                        className={`store-target-chip compact ${!item.store_id ? 'selected' : ''}`}
+                    >
+                        General
+                    </button>
+                    {stores.map(s => {
+                        const active = item.store_id === s.id
+                        return (
+                            <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => handlePickStore(s.id)}
+                                className={`store-target-chip compact ${active ? 'selected' : ''}`}
+                                style={{
+                                    borderColor: active ? s.color : 'rgba(255,255,255,0.18)',
+                                    background: active ? `${s.color}28` : 'rgba(255,255,255,0.06)'
+                                }}
+                            >
+                                <span className="chip-dot" style={{ background: s.color }} />
+                                <span>{s.name}</span>
+                            </button>
+                        )
+                    })}
+                </div>
             )}
         </li>
     )

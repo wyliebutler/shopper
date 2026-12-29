@@ -9,8 +9,9 @@ services:
     environment:
       - PORT=9001
       - DB_PATH=/app/server/data/todo.db
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - APP_PASSWORD=400478
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - SHOPPER_PASSWORD_HASH=${SHOPPER_PASSWORD_HASH:-}
+      - JWT_SECRET=${JWT_SECRET:-}
     restart: unless-stopped
     networks:
       - shared_proxy_network
