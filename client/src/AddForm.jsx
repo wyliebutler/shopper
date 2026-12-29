@@ -1,4 +1,4 @@
-import { Plus, Minus, Camera, Mic, ScanBarcode, Sparkles, X } from 'lucide-react'
+import { Plus, Minus, Camera, Mic, ScanBarcode, X } from 'lucide-react'
 
 export default function AddForm({
     inputRef,
@@ -8,12 +8,8 @@ export default function AddForm({
     setQuantity,
     stores,
     effectiveStoreId,
-    isStoreAutoMatched,
     isFilterLockedStore,
     onSelectStoreChip,
-    quickSuggestions,
-    onQuickAddSuggestion,
-    onDismissSuggestion,
     uploading,
     onAddItem,
     fileInputRef,
@@ -24,7 +20,6 @@ export default function AddForm({
     aiEnabled
 }) {
     const activeStore = stores.find(s => s.id.toString() === effectiveStoreId)
-    const showQtyControl = Boolean(inputValue.trim()) || quantity > 1
 
     const handleSubmit = (e) => {
         e.preventDefault()
@@ -32,23 +27,24 @@ export default function AddForm({
     }
 
     const keepFocus = (e) => {
-        // Keep mobile virtual keyboard open when tapping quick chips, quantity, or '+'
+        // Keep mobile virtual keyboard open when tapping quantity, store chips, or '+'
         e.preventDefault()
     }
 
     const placeholder = activeStore
         ? `Add to ${activeStore.name}...`
-        : 'Add item (e.g. Milk or 2x Milk)...'
+        : 'Add a new item...'
 
     return (
         <form onSubmit={handleSubmit} className="add-form">
+            {/* Row 1: Full-width clean text input + Add button */}
             <div className="add-bar-row">
                 <div className="add-input-shell" style={activeStore ? { borderColor: `${activeStore.color}66` } : undefined}>
                     {activeStore && (
                         <span
                             className="input-store-dot"
                             style={{ background: activeStore.color }}
-                            title={isStoreAutoMatched ? `Auto-matched to ${activeStore.name}` : activeStore.name}
+                            title={activeStore.name}
                         />
                     )}
                     <input
@@ -63,40 +59,6 @@ export default function AddForm({
                         autoComplete="off"
                     />
 
-                    {showQtyControl && (
-                        quantity === 1 ? (
-                            <button
-                                type="button"
-                                className="qty-bump-pill"
-                                onMouseDown={keepFocus}
-                                onClick={() => setQuantity(2)}
-                                title="Set quantity (tap to increase)"
-                            >
-                                1×
-                            </button>
-                        ) : (
-                            <div className="qty-stepper" onMouseDown={keepFocus}>
-                                <button
-                                    type="button"
-                                    className="qty-step-btn"
-                                    onClick={() => setQuantity(q => Math.max(1, q - 1))}
-                                    aria-label="Decrease quantity"
-                                >
-                                    <Minus size={12} />
-                                </button>
-                                <span className="qty-step-val">{quantity}×</span>
-                                <button
-                                    type="button"
-                                    className="qty-step-btn"
-                                    onClick={() => setQuantity(q => Math.min(99, q + 1))}
-                                    aria-label="Increase quantity"
-                                >
-                                    <Plus size={12} />
-                                </button>
-                            </div>
-                        )
-                    )}
-
                     {inputValue && (
                         <button
                             type="button"
@@ -109,56 +71,9 @@ export default function AddForm({
                             title="Clear input"
                             aria-label="Clear input"
                         >
-                            <X size={16} />
+                            <X size={17} />
                         </button>
                     )}
-
-                    <div className="inline-tools">
-                        {aiEnabled && (
-                            <>
-                                <input
-                                    type="file"
-                                    accept="image/*"
-                                    capture="environment"
-                                    ref={fileInputRef}
-                                    onChange={onImageUpload}
-                                    style={{ display: 'none' }}
-                                />
-                                <button
-                                    type="button"
-                                    className="inline-tool-btn"
-                                    onClick={() => fileInputRef.current?.click()}
-                                    disabled={uploading}
-                                    title="Snap photo to identify item with AI"
-                                    aria-label="Identify item from photo"
-                                >
-                                    {uploading ? <span className="mini-pulse">•••</span> : <Camera size={18} />}
-                                </button>
-                            </>
-                        )}
-
-                        <button
-                            type="button"
-                            className={`inline-tool-btn ${isListening ? 'listening' : ''}`}
-                            onClick={onVoiceInput}
-                            disabled={uploading || isListening}
-                            title="Voice input"
-                            aria-label="Voice input"
-                        >
-                            <Mic size={18} />
-                        </button>
-
-                        <button
-                            type="button"
-                            className="inline-tool-btn"
-                            onClick={onShowScanner}
-                            disabled={uploading || isListening}
-                            title="Scan barcode"
-                            aria-label="Scan barcode"
-                        >
-                            <ScanBarcode size={18} />
-                        </button>
-                    </div>
                 </div>
 
                 <button
@@ -173,7 +88,79 @@ export default function AddForm({
                 </button>
             </div>
 
-            {/* 1-tap Store Target Chips (shown when viewing 'All' and stores exist) */}
+            {/* Row 2: Large thumb-friendly Quantity Stepper + Camera / Voice / Barcode tools */}
+            <div className="add-controls-row">
+                <div className={`qty-bar-control ${quantity > 1 ? 'active' : ''}`} onMouseDown={keepFocus}>
+                    <span className="qty-bar-label">Qty</span>
+                    <button
+                        type="button"
+                        className="qty-bar-btn"
+                        disabled={quantity <= 1}
+                        onClick={() => setQuantity(q => Math.max(1, q - 1))}
+                        aria-label="Decrease quantity"
+                    >
+                        <Minus size={17} strokeWidth={2.5} />
+                    </button>
+                    <span className="qty-bar-value">{quantity}</span>
+                    <button
+                        type="button"
+                        className="qty-bar-btn"
+                        onClick={() => setQuantity(q => Math.min(99, q + 1))}
+                        aria-label="Increase quantity"
+                    >
+                        <Plus size={17} strokeWidth={2.5} />
+                    </button>
+                </div>
+
+                <div className="media-tools">
+                    {aiEnabled && (
+                        <>
+                            <input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                ref={fileInputRef}
+                                onChange={onImageUpload}
+                                style={{ display: 'none' }}
+                            />
+                            <button
+                                type="button"
+                                className="media-tool-btn"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={uploading}
+                                title="Snap photo to identify item with AI"
+                                aria-label="Identify item from photo"
+                            >
+                                {uploading ? <span className="mini-pulse">•••</span> : <Camera size={19} />}
+                            </button>
+                        </>
+                    )}
+
+                    <button
+                        type="button"
+                        className={`media-tool-btn ${isListening ? 'listening' : ''}`}
+                        onClick={onVoiceInput}
+                        disabled={uploading || isListening}
+                        title="Voice input"
+                        aria-label="Voice input"
+                    >
+                        <Mic size={19} />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="media-tool-btn"
+                        onClick={onShowScanner}
+                        disabled={uploading || isListening}
+                        title="Scan barcode"
+                        aria-label="Scan barcode"
+                    >
+                        <ScanBarcode size={19} />
+                    </button>
+                </div>
+            </div>
+
+            {/* Row 3: 1-tap Store Target Chips (shown when viewing 'All' and stores exist) */}
             {!isFilterLockedStore && stores.length > 0 && (
                 <div className="store-chip-strip hide-scrollbar" aria-label="Target store">
                     <span className="strip-label">To:</span>
@@ -201,50 +188,7 @@ export default function AddForm({
                             >
                                 <span className="chip-dot" style={{ background: store.color }} />
                                 <span>{store.name}</span>
-                                {isSelected && isStoreAutoMatched && (
-                                    <Sparkles size={11} style={{ opacity: 0.85 }} title="Remembered store" />
-                                )}
                             </button>
-                        )
-                    })}
-                </div>
-            )}
-
-            {/* 1-tap Quick-Add Frequent / Matching Staples */}
-            {quickSuggestions.length > 0 && (
-                <div className="suggestions-strip hide-scrollbar" aria-label="Quick add suggestions">
-                    {quickSuggestions.map(sug => {
-                        const sugStore = sug.store_id ? stores.find(s => s.id === sug.store_id) : null
-                        return (
-                            <div key={sug.normalized_text} className="suggestion-pill">
-                                <button
-                                    type="button"
-                                    className="suggestion-add-btn"
-                                    onMouseDown={keepFocus}
-                                    onClick={() => onQuickAddSuggestion(sug)}
-                                    title={sugStore ? `Add ${sug.text} (${sugStore.name})` : `Add ${sug.text}`}
-                                >
-                                    <Plus size={12} />
-                                    <span>{sug.text}</span>
-                                    {sugStore && (
-                                        <span
-                                            className="chip-dot"
-                                            style={{ background: sugStore.color }}
-                                            title={sugStore.name}
-                                        />
-                                    )}
-                                </button>
-                                <button
-                                    type="button"
-                                    className="suggestion-remove-btn"
-                                    onMouseDown={keepFocus}
-                                    onClick={() => onDismissSuggestion(sug.normalized_text)}
-                                    title="Remove from suggestions"
-                                    aria-label={`Remove ${sug.text} suggestion`}
-                                >
-                                    <X size={11} />
-                                </button>
-                            </div>
                         )
                     })}
                 </div>

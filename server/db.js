@@ -34,17 +34,8 @@ db.exec(`
   )
 `);
 
-// Smart item memory: remembers frequent items and their preferred store
-db.exec(`
-  CREATE TABLE IF NOT EXISTS item_history (
-    normalized_text TEXT PRIMARY KEY,
-    text TEXT NOT NULL,
-    store_id INTEGER,
-    use_count INTEGER DEFAULT 1,
-    last_used_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE SET NULL
-  )
-`);
+// Drop legacy item_history table if created in v2.4/v2.5
+db.exec('DROP TABLE IF EXISTS item_history');
 
 function addColumnIfNotExists(tableName, columnName, definition) {
     const tableInfo = db.prepare(`PRAGMA table_info(${tableName})`).all();
@@ -72,50 +63,8 @@ function normalizeItemText(text) {
     return String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-const upsertHistoryStmt = db.prepare(`
-  INSERT INTO item_history (normalized_text, text, store_id, use_count, last_used_at)
-  VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP)
-  ON CONFLICT(normalized_text) DO UPDATE SET
-    text = excluded.text,
-    store_id = COALESCE(excluded.store_id, item_history.store_id),
-    use_count = item_history.use_count + 1,
-    last_used_at = CURRENT_TIMESTAMP
-`);
-
-const updateHistoryStoreStmt = db.prepare(`
-  INSERT INTO item_history (normalized_text, text, store_id, use_count, last_used_at)
-  VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP)
-  ON CONFLICT(normalized_text) DO UPDATE SET
-    text = excluded.text,
-    store_id = excluded.store_id,
-    last_used_at = CURRENT_TIMESTAMP
-`);
-
-function recordItemHistory(text, storeId, { overwriteStore = false } = {}) {
-    const cleanText = String(text || '').trim().replace(/\s+/g, ' ');
-    const norm = normalizeItemText(cleanText);
-    if (!norm || norm === 'identifying...' || norm.startsWith('err:')) return;
-
-    const cleanStoreId = storeId ? Number(storeId) : null;
-    if (overwriteStore) {
-        updateHistoryStoreStmt.run(norm, cleanText, cleanStoreId);
-    } else {
-        upsertHistoryStmt.run(norm, cleanText, cleanStoreId);
-    }
-}
-
-// Backfill item_history on first upgrade if empty
-const historyCount = db.prepare('SELECT COUNT(*) AS cnt FROM item_history').get().cnt;
-if (historyCount === 0) {
-    const existingItems = db.prepare('SELECT text, store_id FROM items ORDER BY created_at ASC').all();
-    for (const row of existingItems) {
-        recordItemHistory(row.text, row.store_id);
-    }
-}
-
 module.exports = {
     db,
     dbPath,
-    normalizeItemText,
-    recordItemHistory
+    normalizeItemText
 };

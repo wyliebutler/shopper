@@ -196,11 +196,95 @@ button:disabled {
   font-size: 1rem;
 }
 
-.inline-tools {
+/* Add Controls Row: Thumb-Friendly Quantity + Media Tools */
+.add-controls-row {
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.qty-bar-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 12px;
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  height: 42px;
+}
+
+.qty-bar-control.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.qty-bar-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  opacity: 0.72;
+  margin-right: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.qty-bar-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qty-bar-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.qty-bar-value {
+  min-width: 32px;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.qty-bar-control.active .qty-bar-value {
+  color: #bae6fd;
+}
+
+.media-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.media-tool-btn {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.88);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.media-tool-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.media-tool-btn.listening {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
 }
 
 .inline-tool-btn {
@@ -487,39 +571,24 @@ button:disabled {
   line-height: 1.35;
 }
 
-/* Quantity Steppers & Badges */
-.qty-bump-pill {
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 0.76rem;
-  font-weight: 700;
-  background: rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  flex-shrink: 0;
-}
-
-.qty-bump-pill:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
-
+/* Quantity Steppers & Badges on Item Rows */
 .qty-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
+  gap: 4px;
+  padding: 3px;
   border-radius: 999px;
-  background: rgba(56, 189, 248, 0.18);
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.5);
   flex-shrink: 0;
 }
 
 .qty-step-btn {
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -527,40 +596,45 @@ button:disabled {
 }
 
 .qty-step-btn:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.32);
 }
 
 .qty-step-val {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: #bae6fd;
-  padding: 0 5px;
-  min-width: 24px;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #e0f2fe;
+  padding: 0 6px;
+  min-width: 30px;
   text-align: center;
 }
 
 .qty-plus-one-btn {
-  padding: 3px 7px;
+  height: 32px;
+  min-width: 42px;
+  padding: 0 11px;
   border-radius: 999px;
-  font-size: 0.73rem;
+  font-size: 0.85rem;
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  margin-right: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .qty-plus-one-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.22);
   color: #ffffff;
 }
 
 .qty-badge-store {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
-  font-size: 0.88rem;
+  font-size: 0.92rem;
   font-weight: 800;
   background: rgba(56, 189, 248, 0.25);
   color: #bae6fd;
@@ -616,9 +690,11 @@ button:disabled {
 
 .btn-icon {
   background: transparent;
-  color: rgba(255, 255, 255, 0.78);
-  padding: 6px;
-  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.8);
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

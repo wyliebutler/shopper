@@ -95,7 +95,7 @@ export default function ItemCard({
                                 onClick={() => setEditQuantity(q => Math.max(1, q - 1))}
                                 aria-label="Decrease quantity"
                             >
-                                <Minus size={12} />
+                                <Minus size={15} strokeWidth={2.5} />
                             </button>
                             <span className="qty-step-val">{editQuantity}×</span>
                             <button
@@ -104,7 +104,7 @@ export default function ItemCard({
                                 onClick={() => setEditQuantity(q => Math.min(99, q + 1))}
                                 aria-label="Increase quantity"
                             >
-                                <Plus size={12} />
+                                <Plus size={15} strokeWidth={2.5} />
                             </button>
                         </div>
                         <button
@@ -114,7 +114,7 @@ export default function ItemCard({
                             style={{ color: '#4ade80' }}
                             title="Save (Enter)"
                         >
-                            <Check size={18} />
+                            <Check size={19} />
                         </button>
                         <button
                             type="button"
@@ -123,7 +123,7 @@ export default function ItemCard({
                             style={{ color: '#f87171' }}
                             title="Cancel (Esc)"
                         >
-                            <X size={18} />
+                            <X size={19} />
                         </button>
                     </div>
                 ) : (
@@ -149,7 +149,7 @@ export default function ItemCard({
                         {!isStoreMode && (
                             <div className="item-actions" onClick={(e) => e.stopPropagation()}>
                                 {qty > 1 ? (
-                                    <div className="qty-stepper row-stepper">
+                                    <div className="qty-stepper">
                                         <button
                                             type="button"
                                             className="qty-step-btn"
@@ -157,7 +157,7 @@ export default function ItemCard({
                                             title="Decrease quantity"
                                             aria-label="Decrease quantity"
                                         >
-                                            <Minus size={12} />
+                                            <Minus size={15} strokeWidth={2.5} />
                                         </button>
                                         <span className="qty-step-val">{qty}×</span>
                                         <button
@@ -167,7 +167,7 @@ export default function ItemCard({
                                             title="Increase quantity"
                                             aria-label="Increase quantity"
                                         >
-                                            <Plus size={12} />
+                                            <Plus size={15} strokeWidth={2.5} />
                                         </button>
                                     </div>
                                 ) : (
@@ -175,7 +175,7 @@ export default function ItemCard({
                                         type="button"
                                         onClick={() => onChangeQuantity(item.id, 2)}
                                         className="qty-plus-one-btn"
-                                        title="Add quantity (+1)"
+                                        title="Increase quantity (+1)"
                                     >
                                         +1
                                     </button>
@@ -189,7 +189,7 @@ export default function ItemCard({
                                         title={itemStore ? `Store: ${itemStore.name} (tap to move)` : 'Assign store'}
                                         style={itemStore ? { color: itemStore.color } : undefined}
                                     >
-                                        <Store size={16} />
+                                        <Store size={17} />
                                     </button>
                                 )}
                                 <button
@@ -201,7 +201,7 @@ export default function ItemCard({
                                     className="btn-icon"
                                     title="Rename item"
                                 >
-                                    <Pencil size={16} />
+                                    <Pencil size={17} />
                                 </button>
                                 <button
                                     type="button"
@@ -209,7 +209,7 @@ export default function ItemCard({
                                     className="btn-icon btn-delete"
                                     title="Delete item"
                                 >
-                                    <Trash2 size={16} />
+                                    <Trash2 size={17} />
                                 </button>
                             </div>
                         )}

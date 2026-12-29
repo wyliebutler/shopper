@@ -1,15 +1,11 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { LogOut, RefreshCcw, Store, ShoppingBag, Plus, RotateCcw, Sparkles } from 'lucide-react'
+import { LogOut, RefreshCcw, Store, ShoppingBag, Plus, Sparkles } from 'lucide-react'
 import { io } from 'socket.io-client'
 import Login from './Login'
 import BarcodeScanner from './BarcodeScanner'
 import StoreManager from './StoreManager'
 import AddForm from './AddForm'
 import ItemCard from './ItemCard'
-
-function normalizeText(text) {
-    return String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
-}
 
 function sortItems(list) {
     return [...list].sort((a, b) => {
@@ -24,9 +20,7 @@ function App() {
     const [inputValue, setInputValue] = useState('')
     const [inputQuantity, setInputQuantity] = useState(1)
     const [selectedStore, setSelectedStore] = useState('')
-    const [storeManuallyLocked, setStoreManuallyLocked] = useState(false)
     const [stores, setStores] = useState([])
-    const [suggestions, setSuggestions] = useState([])
     const [showStoreManager, setShowStoreManager] = useState(false)
     const [activeFilter, setActiveFilter] = useState('All')
     const [loading, setLoading] = useState(true)
@@ -40,11 +34,9 @@ function App() {
     const [isStoreMode, setIsStoreMode] = useState(false)
     const [showQuickAddInStoreMode, setShowQuickAddInStoreMode] = useState(false)
     const [isAiEnabled, setIsAiEnabled] = useState(true)
-    const [undoState, setUndoState] = useState(null)
 
     const fileInputRef = useRef(null)
     const inputRef = useRef(null)
-    const undoTimerRef = useRef(null)
 
     useEffect(() => {
         if (!token) return
@@ -52,7 +44,6 @@ function App() {
         fetchItems()
         fetchStores()
         fetchConfig()
-        fetchSuggestions()
 
         const socket = io({
             auth: { token }
@@ -111,7 +102,6 @@ function App() {
 
         socket.on('store_deleted', (id) => {
             setStores(prev => prev.filter(s => s.id !== id))
-            // Immediately move affected items to General List in client state too
             setItems(prev => prev.map(item => (item.store_id === id ? { ...item, store_id: null } : item)))
             setActiveFilter(prev => (prev === id.toString() ? 'All' : prev))
             setSelectedStore(prev => (prev === id.toString() ? '' : prev))
@@ -131,39 +121,6 @@ function App() {
     const vibrate = (pattern) => {
         if (navigator.vibrate) {
             navigator.vibrate(pattern)
-        }
-    }
-
-    const showUndo = (label, deletedItems) => {
-        if (!deletedItems || deletedItems.length === 0) return
-        if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
-        setUndoState({ label, items: deletedItems })
-        undoTimerRef.current = setTimeout(() => {
-            setUndoState(null)
-        }, 5500)
-    }
-
-    const handleUndo = async () => {
-        if (!undoState?.items?.length) return
-        const toRestore = undoState.items
-        if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
-        setUndoState(null)
-        try {
-            const res = await fetch('/api/items/restore', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({ items: toRestore })
-            })
-            if (res.ok) {
-                vibrate(30)
-            } else {
-                handleApiError(res.status)
-            }
-        } catch (error) {
-            console.error('Error restoring items:', error)
         }
     }
 
@@ -226,95 +183,34 @@ function App() {
         }
     }
 
-    const fetchSuggestions = async () => {
-        try {
-            const res = await fetch('/api/suggestions', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            })
-            if (res.ok) {
-                const data = await res.json()
-                setSuggestions(data)
-            }
-        } catch (error) {
-            console.error('Error fetching suggestions:', error)
-        }
-    }
-
     const forceRefresh = () => {
         setLoading(true)
         fetchItems()
         fetchStores()
         fetchConfig()
-        fetchSuggestions()
     }
 
-    // Determine whether the active filter locks the target store
     const isFilterLockedStore = activeFilter !== 'All'
-
-    // Smart auto-store lookup when user hasn't manually locked a store chip in 'All' view
-    const rememberedStoreForInput = useMemo(() => {
-        if (isFilterLockedStore || storeManuallyLocked) return null
-        const norm = normalizeText(inputValue)
-        if (!norm) return null
-        const exact = suggestions.find(s => s.normalized_text === norm && s.store_id)
-        if (exact && stores.some(st => st.id === exact.store_id)) {
-            return exact.store_id.toString()
-        }
-        return null
-    }, [inputValue, isFilterLockedStore, storeManuallyLocked, suggestions, stores])
 
     const effectiveStoreId = useMemo(() => {
         if (activeFilter !== 'All') {
             return activeFilter === 'none' ? '' : activeFilter
         }
-        if (storeManuallyLocked) {
-            return selectedStore
-        }
-        return rememberedStoreForInput || ''
-    }, [activeFilter, storeManuallyLocked, selectedStore, rememberedStoreForInput])
-
-    const isStoreAutoMatched = !isFilterLockedStore && !storeManuallyLocked && Boolean(rememberedStoreForInput)
+        return selectedStore
+    }, [activeFilter, selectedStore])
 
     const handleSelectFilter = (nextFilter) => {
         setActiveFilter(nextFilter)
         if (nextFilter !== 'All' && nextFilter !== 'none') {
             setSelectedStore(nextFilter)
-            setStoreManuallyLocked(true)
-        } else if (nextFilter === 'none') {
-            setSelectedStore('')
-            setStoreManuallyLocked(true)
         } else {
             setSelectedStore('')
-            setStoreManuallyLocked(false)
         }
     }
 
     const handleSelectStoreChip = (storeIdStr) => {
-        if (storeManuallyLocked && selectedStore === storeIdStr) {
-            // Tapping an already-locked store chip unlocks back to smart Auto/General
-            setSelectedStore('')
-            setStoreManuallyLocked(false)
-        } else {
-            setSelectedStore(storeIdStr)
-            setStoreManuallyLocked(true)
-        }
+        setSelectedStore(prev => (prev === storeIdStr ? '' : storeIdStr))
     }
-
-    // Quick-add suggestions: exclude items already uncompleted on the list
-    const quickSuggestions = useMemo(() => {
-        const activeTexts = new Set(
-            items.filter(i => !i.completed).map(i => normalizeText(i.text))
-        )
-        const query = normalizeText(inputValue)
-        const available = suggestions.filter(s => !activeTexts.has(s.normalized_text))
-
-        if (!query) {
-            return available.slice(0, 6)
-        }
-        return available
-            .filter(s => s.normalized_text.includes(query))
-            .slice(0, 6)
-    }, [suggestions, items, inputValue])
 
     const upsertLocalItem = (savedItem) => {
         if (!savedItem || !savedItem.id) return
@@ -327,7 +223,7 @@ function App() {
         })
     }
 
-    const createOrReactivateSingleItem = async (rawText, targetStoreId, allowAutoStore = false, qty = 1) => {
+    const createSingleItem = async (rawText, targetStoreId, qty = 1) => {
         const clean = String(rawText || '').trim()
         if (!clean) return false
 
@@ -340,15 +236,13 @@ function App() {
             body: JSON.stringify({
                 text: clean,
                 quantity: qty,
-                store_id: targetStoreId ? Number(targetStoreId) : null,
-                autoStore: allowAutoStore
+                store_id: targetStoreId ? Number(targetStoreId) : null
             })
         })
         if (res.ok) {
             const saved = await res.json().catch(() => null)
             if (saved) upsertLocalItem(saved)
             vibrate(40)
-            fetchSuggestions()
             return true
         }
         handleApiError(res.status)
@@ -359,13 +253,10 @@ function App() {
         const raw = inputValue.trim()
         if (!raw) return
 
-        // Support pasting multi-line lists or semicolon-separated items in 1 click
         const parts = raw
             .split(/\r?\n|;/)
             .map(s => s.trim().replace(/^[-•*]\s*/, ''))
             .filter(Boolean)
-
-        const useAutoStore = !isFilterLockedStore && !storeManuallyLocked
 
         if (parts.length > 1) {
             try {
@@ -379,8 +270,7 @@ function App() {
                         items: parts.map(text => ({
                             text,
                             quantity: inputQuantity,
-                            store_id: effectiveStoreId ? Number(effectiveStoreId) : null,
-                            autoStore: useAutoStore
+                            store_id: effectiveStoreId ? Number(effectiveStoreId) : null
                         }))
                     })
                 })
@@ -392,7 +282,6 @@ function App() {
                     setInputValue('')
                     setInputQuantity(1)
                     vibrate(50)
-                    fetchSuggestions()
                     inputRef.current?.focus()
                 } else {
                     handleApiError(res.status)
@@ -404,46 +293,14 @@ function App() {
         }
 
         try {
-            const success = await createOrReactivateSingleItem(
-                parts[0],
-                effectiveStoreId,
-                useAutoStore,
-                inputQuantity
-            )
+            const success = await createSingleItem(parts[0], effectiveStoreId, inputQuantity)
             if (success) {
                 setInputValue('')
                 setInputQuantity(1)
-                // Notice: we intentionally keep selectedStore sticky if manually chosen!
                 inputRef.current?.focus()
             }
         } catch (error) {
             console.error('Error adding item:', error)
-        }
-    }
-
-    const handleQuickAddSuggestion = async (sug) => {
-        const targetStore = (isFilterLockedStore || storeManuallyLocked)
-            ? effectiveStoreId
-            : (sug.store_id ? sug.store_id.toString() : '')
-        const ok = await createOrReactivateSingleItem(sug.text, targetStore, false)
-        if (ok && normalizeText(inputValue)) {
-            setInputValue('')
-        }
-    }
-
-    const handleDismissSuggestion = async (normalizedText) => {
-        setSuggestions(prev => prev.filter(s => s.normalized_text !== normalizedText))
-        try {
-            await fetch('/api/suggestions', {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({ text: normalizedText })
-            })
-        } catch (err) {
-            console.error('Error removing suggestion:', err)
         }
     }
 
@@ -454,6 +311,7 @@ function App() {
         setUploading(true)
         const formData = new FormData()
         formData.append('image', file)
+        formData.append('quantity', String(inputQuantity))
         if (effectiveStoreId) {
             formData.append('store_id', effectiveStoreId)
         }
@@ -467,6 +325,7 @@ function App() {
             if (!res.ok) {
                 handleApiError(res.status)
             } else {
+                setInputQuantity(1)
                 vibrate(40)
             }
         } catch (error) {
@@ -480,7 +339,6 @@ function App() {
     }
 
     const toggleComplete = async (id, currentStatus) => {
-        // Optimistic toggle for snappy zero-lag feel
         const nextStatus = !currentStatus
         setItems(prev => sortItems(prev.map(i => (i.id === id ? { ...i, completed: nextStatus ? 1 : 0 } : i))))
         vibrate(isStoreMode ? [25, 25] : 12)
@@ -504,49 +362,6 @@ function App() {
         }
     }
 
-    const quickChangeItemStore = async (id, newStoreId) => {
-        setItems(prev => prev.map(i => (i.id === id ? { ...i, store_id: newStoreId } : i)))
-        vibrate(15)
-        try {
-            const res = await fetch(`/api/items/${id}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({ store_id: newStoreId })
-            })
-            if (res.ok) {
-                fetchSuggestions()
-            } else {
-                handleApiError(res.status)
-                fetchItems()
-            }
-        } catch (err) {
-            console.error('Error moving item to store:', err)
-            fetchItems()
-        }
-    }
-
-    const deleteItem = async (id) => {
-        const target = items.find(i => i.id === id)
-        try {
-            const res = await fetch(`/api/items/${id}`, {
-                method: 'DELETE',
-                headers: { 'Authorization': `Bearer ${token}` }
-            })
-            if (res.ok) {
-                const data = await res.json().catch(() => ({}))
-                vibrate([20, 40])
-                showUndo(`Deleted "${target?.text || 'item'}"`, [data.deletedItem || target].filter(Boolean))
-            } else {
-                handleApiError(res.status)
-            }
-        } catch (error) {
-            console.error('Error deleting item:', error)
-        }
-    }
-
     const changeItemQuantity = async (id, nextQty) => {
         const clamped = Math.max(1, Math.min(99, Number(nextQty) || 1))
         setItems(prev => prev.map(i => (i.id === id ? { ...i, quantity: clamped } : i)))
@@ -566,6 +381,47 @@ function App() {
             }
         } catch (err) {
             console.error('Error updating quantity:', err)
+            fetchItems()
+        }
+    }
+
+    const quickChangeItemStore = async (id, newStoreId) => {
+        setItems(prev => prev.map(i => (i.id === id ? { ...i, store_id: newStoreId } : i)))
+        vibrate(15)
+        try {
+            const res = await fetch(`/api/items/${id}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ store_id: newStoreId })
+            })
+            if (!res.ok) {
+                handleApiError(res.status)
+                fetchItems()
+            }
+        } catch (err) {
+            console.error('Error moving item to store:', err)
+            fetchItems()
+        }
+    }
+
+    const deleteItem = async (id) => {
+        setItems(prev => prev.filter(i => i.id !== id))
+        try {
+            const res = await fetch(`/api/items/${id}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            })
+            if (res.ok) {
+                vibrate([20, 40])
+            } else {
+                handleApiError(res.status)
+                fetchItems()
+            }
+        } catch (error) {
+            console.error('Error deleting item:', error)
             fetchItems()
         }
     }
@@ -599,7 +455,6 @@ function App() {
                 setEditingId(null)
                 setEditText('')
                 setEditQuantity(1)
-                fetchSuggestions()
             } else {
                 handleApiError(res.status)
             }
@@ -609,22 +464,21 @@ function App() {
     }
 
     const clearCompleted = async () => {
-        const completedSnapshot = items.filter(i => i.completed)
+        setItems(prev => prev.filter(i => !i.completed))
         try {
             const res = await fetch('/api/items/completed', {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${token}` }
             })
             if (res.ok) {
-                const data = await res.json().catch(() => ({}))
                 vibrate(40)
-                const deletedList = data.deletedItems?.length ? data.deletedItems : completedSnapshot
-                showUndo(`Cleared ${deletedList.length} completed item${deletedList.length === 1 ? '' : 's'}`, deletedList)
             } else {
                 handleApiError(res.status)
+                fetchItems()
             }
         } catch (error) {
             console.error('Error clearing completed items:', error)
+            fetchItems()
         }
     }
 
@@ -704,8 +558,8 @@ function App() {
 
         recognition.onresult = async (event) => {
             const transcript = event.results[0][0].transcript
-            const useAutoStore = !isFilterLockedStore && !storeManuallyLocked
-            await createOrReactivateSingleItem(transcript, effectiveStoreId, useAutoStore)
+            const ok = await createSingleItem(transcript, effectiveStoreId, inputQuantity)
+            if (ok) setInputQuantity(1)
         }
 
         recognition.start()
@@ -713,7 +567,6 @@ function App() {
 
     const handleBarcodeDetected = async (code) => {
         setShowScanner(false)
-        const useAutoStore = !isFilterLockedStore && !storeManuallyLocked
         try {
             const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${code}.json`)
             const data = await res.json()
@@ -723,14 +576,15 @@ function App() {
                 productName = data.product.product_name
             }
 
-            await createOrReactivateSingleItem(productName, effectiveStoreId, useAutoStore)
+            const ok = await createSingleItem(productName, effectiveStoreId, inputQuantity)
+            if (ok) setInputQuantity(1)
         } catch (error) {
             console.error('Error looking up barcode:', error)
-            await createOrReactivateSingleItem(code, effectiveStoreId, useAutoStore)
+            const ok = await createSingleItem(code, effectiveStoreId, inputQuantity)
+            if (ok) setInputQuantity(1)
         }
     }
 
-    // Counts of remaining (uncompleted) items per filter
     const storeCounts = useMemo(() => {
         const counts = { all: 0, none: 0 }
         for (const item of items) {
@@ -781,7 +635,7 @@ function App() {
             <header className="app-header">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
                     <h1 className="app-title">Shopper</h1>
-                    <span className="version-badge">v2.5</span>
+                    <span className="version-badge">v2.6</span>
                 </div>
                 <div className="header-actions">
                     <button
@@ -858,12 +712,8 @@ function App() {
                     setQuantity={setInputQuantity}
                     stores={stores}
                     effectiveStoreId={effectiveStoreId}
-                    isStoreAutoMatched={isStoreAutoMatched}
                     isFilterLockedStore={isFilterLockedStore}
                     onSelectStoreChip={handleSelectStoreChip}
-                    quickSuggestions={quickSuggestions}
-                    onQuickAddSuggestion={handleQuickAddSuggestion}
-                    onDismissSuggestion={handleDismissSuggestion}
                     uploading={uploading}
                     onAddItem={addItem}
                     fileInputRef={fileInputRef}
@@ -879,7 +729,6 @@ function App() {
                 <p style={{ textAlign: 'center', opacity: 0.7 }}>Loading...</p>
             ) : (
                 <>
-                    {/* Full-name Store Filter Pills with active counts */}
                     {(stores.length > 0) && (
                         <nav className="store-filter-bar hide-scrollbar" aria-label="Filter by store">
                             <button
@@ -943,7 +792,7 @@ function App() {
                                 <Sparkles size={22} style={{ opacity: 0.45 }} />
                                 <p>
                                     {activeFilter === 'All'
-                                        ? 'Your list is clear. Type an item or tap a staple above!'
+                                        ? 'Your list is empty. Time to shop!'
                                         : 'Nothing needed at this store right now.'}
                                 </p>
                             </div>
@@ -987,16 +836,6 @@ function App() {
                         </button>
                     )}
                 </>
-            )}
-
-            {undoState && (
-                <div className="undo-toast" role="status">
-                    <span>{undoState.label}</span>
-                    <button type="button" onClick={handleUndo} className="undo-btn">
-                        <RotateCcw size={14} />
-                        <span>Undo</span>
-                    </button>
-                </div>
             )}
 
             {showScanner && (

@@ -10,7 +10,7 @@ const { Server } = require('socket.io');
 const http = require('http');
 require('dotenv').config();
 
-const { db, dbPath, normalizeItemText, recordItemHistory } = require('./db');
+const { db, dbPath, normalizeItemText } = require('./db');
 const { hashPassword, verifyPassword } = require('./hash-password');
 
 const app = express();
@@ -123,7 +123,19 @@ const upload = multer({
     }
 });
 
-// Periodic cleanup of unreferenced uploaded images (keeps files for 10 min so Undo works seamlessly)
+function removeUploadFile(imagePath) {
+    if (!imagePath || typeof imagePath !== 'string') return;
+    const filename = path.basename(imagePath);
+    const fullPath = path.join(uploadDir, filename);
+    try {
+        if (fs.existsSync(fullPath)) {
+            fs.unlinkSync(fullPath);
+        }
+    } catch (err) {
+        console.error('Failed to delete uploaded image:', err.message);
+    }
+}
+
 function cleanupOrphanedUploads() {
     try {
         const referenced = new Set(
@@ -131,13 +143,11 @@ function cleanupOrphanedUploads() {
                 .all()
                 .map(r => path.basename(r.image_path))
         );
-        const cutoff = Date.now() - 10 * 60 * 1000;
         for (const file of fs.readdirSync(uploadDir)) {
             if (file.startsWith('.')) continue;
             if (referenced.has(file)) continue;
             const fullPath = path.join(uploadDir, file);
-            const stat = fs.statSync(fullPath);
-            if (stat.isFile() && stat.mtimeMs < cutoff) {
+            if (fs.statSync(fullPath).isFile()) {
                 fs.unlinkSync(fullPath);
             }
         }
@@ -145,7 +155,6 @@ function cleanupOrphanedUploads() {
         console.error('Upload cleanup error:', err.message);
     }
 }
-setInterval(cleanupOrphanedUploads, 15 * 60 * 1000).unref();
 
 // Simple in-memory login rate limiter (max 10 failed attempts per 15 min per IP)
 const loginAttempts = new Map();
@@ -264,33 +273,6 @@ app.get('/api/config', authenticateToken, (req, res) => {
     });
 });
 
-// Get frequent item suggestions & remembered stores
-app.get('/api/suggestions', authenticateToken, (req, res) => {
-    try {
-        const rows = db.prepare(`
-            SELECT normalized_text, text, store_id, use_count
-            FROM item_history
-            ORDER BY use_count DESC, last_used_at DESC
-            LIMIT 60
-        `).all();
-        res.json(rows);
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-// Delete a suggestion from item_history
-app.delete('/api/suggestions', authenticateToken, (req, res) => {
-    const norm = normalizeItemText(req.body?.text || req.query?.text);
-    if (!norm) return res.status(400).json({ error: 'Missing text' });
-    try {
-        db.prepare('DELETE FROM item_history WHERE normalized_text = ?').run(norm);
-        res.json({ success: true });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
 // Get all stores
 app.get('/api/stores', authenticateToken, (req, res) => {
     try {
@@ -361,26 +343,20 @@ app.post('/api/items', authenticateToken, (req, res) => {
         const insertStmt = db.prepare('INSERT INTO items (text, quantity, store_id) VALUES (?, ?, ?)');
         const selectStmt = db.prepare('SELECT * FROM items WHERE id = ?');
         const allItemsStmt = db.prepare('SELECT * FROM items');
-        const historyLookupStmt = db.prepare('SELECT store_id FROM item_history WHERE normalized_text = ?');
 
         function upsertSingleEntry(entry, existingPool) {
             const { text: cleanText, quantity } = parseTextAndQuantity(entry?.text, entry?.quantity);
             if (!cleanText) return null;
 
-            let storeId = sanitizeStoreId(entry?.store_id);
-            if (storeId === null && entry?.autoStore) {
-                const remembered = historyLookupStmt.get(normalizeItemText(cleanText));
-                if (remembered?.store_id) storeId = sanitizeStoreId(remembered.store_id);
-            }
-
+            const storeId = sanitizeStoreId(entry?.store_id);
             const norm = normalizeItemText(cleanText);
+
             const activeMatch = existingPool.find(i => !i.completed && normalizeItemText(i.text) === norm);
             if (activeMatch) {
                 const nextQty = sanitizeQuantity((activeMatch.quantity || 1) + quantity, 1);
                 const nextStore = storeId !== null ? storeId : activeMatch.store_id;
                 db.prepare('UPDATE items SET quantity = ?, store_id = ? WHERE id = ?')
                     .run(nextQty, nextStore, activeMatch.id);
-                recordItemHistory(cleanText, nextStore);
                 const updated = selectStmt.get(activeMatch.id);
                 Object.assign(activeMatch, updated);
                 return { item: updated, event: 'item_updated' };
@@ -391,20 +367,18 @@ app.post('/api/items', authenticateToken, (req, res) => {
                 const nextStore = storeId !== null ? storeId : completedMatch.store_id;
                 db.prepare('UPDATE items SET completed = 0, quantity = ?, store_id = ? WHERE id = ?')
                     .run(quantity, nextStore, completedMatch.id);
-                recordItemHistory(cleanText, nextStore);
                 const updated = selectStmt.get(completedMatch.id);
                 Object.assign(completedMatch, updated);
                 return { item: updated, event: 'item_updated' };
             }
 
             const info = insertStmt.run(cleanText, quantity, storeId);
-            recordItemHistory(cleanText, storeId);
             const created = selectStmt.get(info.lastInsertRowid);
             existingPool.push(created);
             return { item: created, event: 'item_added' };
         }
 
-        // Batch mode: { items: [{ text, quantity, store_id, autoStore }] }
+        // Batch mode: { items: [{ text, quantity, store_id }] }
         if (Array.isArray(req.body?.items)) {
             const results = [];
             const tx = db.transaction((entries) => {
@@ -431,43 +405,6 @@ app.post('/api/items', authenticateToken, (req, res) => {
         if (!outcome) return res.status(400).json({ error: 'Item text is required' });
         io.emit(outcome.event, outcome.item);
         res.json(outcome.item);
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-// Restore deleted items (Undo support)
-app.post('/api/items/restore', authenticateToken, (req, res) => {
-    const entries = Array.isArray(req.body?.items) ? req.body.items : [];
-    if (entries.length === 0) return res.json({ success: true, items: [] });
-
-    try {
-        const insertStmt = db.prepare(
-            'INSERT INTO items (text, quantity, completed, image_path, store_id) VALUES (?, ?, ?, ?, ?)'
-        );
-        const selectStmt = db.prepare('SELECT * FROM items WHERE id = ?');
-        const restored = [];
-
-        const tx = db.transaction((list) => {
-            for (const entry of list) {
-                const cleanText = String(entry?.text || '').trim();
-                if (!cleanText) continue;
-                const quantity = sanitizeQuantity(entry?.quantity, 1);
-                const completed = entry?.completed ? 1 : 0;
-                const imagePath = typeof entry?.image_path === 'string' && entry.image_path.startsWith('/uploads/')
-                    ? entry.image_path
-                    : null;
-                const storeId = sanitizeStoreId(entry?.store_id);
-                const info = insertStmt.run(cleanText, quantity, completed, imagePath, storeId);
-                restored.push(selectStmt.get(info.lastInsertRowid));
-            }
-        });
-        tx(entries);
-
-        for (const item of restored) {
-            io.emit('item_added', item);
-        }
-        res.json({ success: true, items: restored });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -508,11 +445,12 @@ app.post('/api/upload', authenticateToken, (req, res) => {
 
         const imagePath = `/uploads/${req.file.filename}`;
         const explicitStoreId = sanitizeStoreId(req.body?.store_id);
+        const qty = sanitizeQuantity(req.body?.quantity, 1);
         const placeholderText = genAI ? 'Identifying...' : 'Photo Item';
 
         try {
-            const info = db.prepare('INSERT INTO items (text, image_path, store_id) VALUES (?, ?, ?)')
-                .run(placeholderText, imagePath, explicitStoreId);
+            const info = db.prepare('INSERT INTO items (text, quantity, image_path, store_id) VALUES (?, ?, ?, ?)')
+                .run(placeholderText, qty, imagePath, explicitStoreId);
             const newItem = db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid);
 
             res.json(newItem);
@@ -522,17 +460,8 @@ app.post('/api/upload', authenticateToken, (req, res) => {
                 (async () => {
                     try {
                         const identifiedText = await identifyImageWithGemini(req.file.path, req.file.mimetype);
-                        let finalStoreId = explicitStoreId;
-                        if (finalStoreId === null) {
-                            const remembered = db.prepare('SELECT store_id FROM item_history WHERE normalized_text = ?')
-                                .get(normalizeItemText(identifiedText));
-                            if (remembered?.store_id) {
-                                finalStoreId = sanitizeStoreId(remembered.store_id);
-                            }
-                        }
-                        db.prepare('UPDATE items SET text = ?, store_id = ? WHERE id = ?')
-                            .run(identifiedText, finalStoreId, newItem.id);
-                        recordItemHistory(identifiedText, finalStoreId);
+                        db.prepare('UPDATE items SET text = ? WHERE id = ?')
+                            .run(identifiedText, newItem.id);
                         const updatedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(newItem.id);
                         io.emit('item_updated', updatedItem);
                     } catch (error) {
@@ -590,11 +519,6 @@ app.put('/api/items/:id', authenticateToken, (req, res) => {
             db.prepare(`UPDATE items SET ${updates.join(', ')} WHERE id = ?`).run(...params);
 
             const updatedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
-            if (text !== undefined || store_id !== undefined) {
-                recordItemHistory(updatedItem.text, updatedItem.store_id, {
-                    overwriteStore: store_id !== undefined
-                });
-            }
             io.emit('item_updated', updatedItem);
             res.json({ success: true, item: updatedItem });
         } else {
@@ -608,10 +532,13 @@ app.put('/api/items/:id', authenticateToken, (req, res) => {
 // Delete all completed items
 app.delete('/api/items/completed', authenticateToken, (req, res) => {
     try {
-        const deletedItems = db.prepare('SELECT * FROM items WHERE completed = 1').all();
+        const completedImages = db.prepare('SELECT image_path FROM items WHERE completed = 1 AND image_path IS NOT NULL').all();
         const info = db.prepare('DELETE FROM items WHERE completed = 1').run();
+        for (const row of completedImages) {
+            removeUploadFile(row.image_path);
+        }
         io.emit('items_cleared');
-        res.json({ success: true, changes: info.changes, deletedItems });
+        res.json({ success: true, changes: info.changes });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -621,10 +548,13 @@ app.delete('/api/items/completed', authenticateToken, (req, res) => {
 app.delete('/api/items/:id', authenticateToken, (req, res) => {
     const id = parseInt(req.params.id, 10);
     try {
-        const deletedItem = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+        const existing = db.prepare('SELECT image_path FROM items WHERE id = ?').get(id);
         db.prepare('DELETE FROM items WHERE id = ?').run(id);
+        if (existing?.image_path) {
+            removeUploadFile(existing.image_path);
+        }
         io.emit('item_deleted', id);
-        res.json({ success: true, deletedItem });
+        res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
